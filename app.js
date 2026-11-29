@@ -407,6 +407,7 @@ function dessinerPucesComptes() {
   };
   rendu("#choix-compte-stats", "compteStats", () => {
     afficherChiffres();
+    afficherAvisStats();
     afficherRecap();
   });
 }
@@ -972,6 +973,13 @@ function rendreInspi(zone, r, format, refaire) {
   $("#inspi-autre", zone).onclick = refaire;
   for (const img of $$("img", zone)) img.onerror = () => img.remove();
   for (const b of $$("[data-copier]", zone)) b.onclick = () => copier(items[Number(b.dataset.copier)].idee, "Idée copiée ✅");
+  const slugInspi = zone.dataset.cle?.split(":")[1] ?? compteCourant()?.slug;
+  for (const b of $$("[data-garder]", zone)) {
+    b.onclick = () => {
+      const x = items[Number(b.dataset.garder)];
+      garderIdee(slugInspi, `${format === "reel" ? "Réel" : "Post"} : ${x.idee} (inspi @${x.compte})`, x.url, b);
+    };
+  }
   for (const p of $$(".inspi-legende", zone)) p.onclick = () => p.classList.toggle("ouvert");
 }
 
@@ -989,7 +997,7 @@ function carteInspi(x, i, format) {
       <div class="inspi-infos">
         <div class="inspi-compte">
           ${x.avatar ? `<img class="avatar" src="${esc(x.avatar)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc((x.compte[0] ?? "?").toUpperCase())}</span>`}
-          <span>@${esc(x.compte)}</span>
+          <span>@${esc(x.compte)}</span>${x.favori ? `<span class="badge-favori">⭐ favori</span>` : ""}
         </div>
         <div class="inspi-mesure">${esc(x.mesure ?? "")}</div>
         ${perf ? `<div class="inspi-perf"><b>${esc(perf)}</b> leur moyenne</div>` : ""}
@@ -998,7 +1006,7 @@ function carteInspi(x, i, format) {
       </div>
     </div>
     ${x.pourquoi ? `<div class="inspi-pourquoi"><span class="inspi-label">Pourquoi ça marche</span>${esc(x.pourquoi)}</div>` : ""}
-    ${x.idee ? `<div class="inspi-idee"><div class="inspi-idee-tete"><span class="inspi-label">💡 À refaire chez nous</span><button class="mini-copier" data-copier="${i}" aria-label="Copier l'idée">Copier</button></div><p>${esc(x.idee)}</p></div>` : ""}
+    ${x.idee ? `<div class="inspi-idee"><div class="inspi-idee-tete"><span class="inspi-label">💡 À refaire chez nous</span><span class="rangee"><button class="mini-copier" data-copier="${i}">Copier</button><button class="mini-garder" data-garder="${i}">⭐ Garder</button></span></div><p>${esc(x.idee)}</p></div>` : ""}
     <a class="bouton discret petit plein-large inspi-voir" href="${url}" target="_blank" rel="noopener">Voir sur Insta ↗</a>
   </article>`;
 }
@@ -1045,7 +1053,9 @@ function rendreStories(zone, r) {
         <div class="story-filmer"><span>🎥 À filmer</span>${esc(s.visuel)}</div>
       </div>`).join("")}
     </div>
-    <button class="bouton discret petit plein-large" id="story-copier">📋 Copier la séquence</button>`;
+    <div class="rangee deux"><button class="bouton discret petit" id="story-copier">📋 Copier</button><button class="bouton discret petit" id="story-garder">⭐ Garder</button></div>`;
+  $("#story-garder", zone).onclick = (e) => garderIdee(compteCourant().slug,
+    `Stories « ${r.titre} » : ` + st.map((s, i) => `${i + 1}) ${s.visuel}`).join(" · "), null, e.currentTarget);
   $("#story-copier", zone).onclick = () => copier(
     `${r.titre}\n\n` + st.map((s, i) => `${i + 1}. ${s.visuel}\nTexte : ${s.texte}${s.sticker ? `\nSticker : ${s.sticker}` : ""}`).join("\n\n"),
     "Séquence copiée ✅",
@@ -1108,10 +1118,12 @@ function rendrePlanning(zone, r, go) {
             </div>
             ${cr.theme ? `<span class="etiquette">${esc(cr.theme)}</span>` : ""}
             <p>${esc(cr.idee)}</p>
+            <button class="mini-garder pl-garder" data-slug="${esc(cr.slug)}" data-texte="${esc(`${FORMATS[cr.format] ?? cr.format} (${j.jour.toLowerCase()}) : ${cr.idee}`)}">⭐ Garder</button>
           </div>`).join("")}
       </section>`).join("")}
     <button class="bouton discret plein-large" id="pl-autre">🔄 Autres idées</button>`;
   $("#pl-autre", zone).onclick = () => go(false);
+  for (const b of $$(".pl-garder", zone)) b.onclick = () => garderIdee(b.dataset.slug, b.dataset.texte, null, b);
   $("#pl-inv", zone).onclick = () => go(true);
 }
 
@@ -1266,10 +1278,12 @@ for (const b of $$("#choix-periode button")) {
     $$("#choix-periode button").forEach((x) => x.classList.toggle("actif", x === b));
     periode = Number(b.dataset.jours);
     afficherChiffres();
+    afficherAvisStats();
   };
 }
 async function chargerStats() {
   afficherChiffres();
+  afficherAvisStats();
   afficherRecap();
   dessinerAbonnes();
 }
@@ -1784,7 +1798,7 @@ function ligneTache(t, avecListe = false) {
   return `<div class="tache${t.fait ? " fait" : ""}" data-tache="${t.id}">
     <button class="case${t.fait ? " coche" : ""}" aria-label="Cocher">${t.fait ? COCHE : ""}</button>
     <button class="tache-texte"><span class="tt">${esc(t.texte)}</span>
-      ${avecListe || libelleDate(t) || par ? `<span class="tache-meta">${avecListe && l ? `<span class="meta">${esc(l.emoji || "📝")} ${esc(l.titre)}</span>` : ""}${libelleDate(t) ?? ""}${par}</span>` : ""}
+      ${avecListe || libelleDate(t) || par || t.lien ? `<span class="tache-meta">${avecListe && l ? `<span class="meta">${esc(l.emoji || "📝")} ${esc(l.titre)}</span>` : ""}${libelleDate(t) ?? ""}${par}${t.lien ? `<span class="lien-tache" data-lien="${esc(t.lien)}">Voir l'inspi ↗</span>` : ""}</span>` : ""}
     </button>
   </div>`;
 }
@@ -1793,7 +1807,11 @@ function brancherTaches(zone) {
   for (const el of $$("[data-tache]", zone)) {
     const id = el.dataset.tache;
     $(".case", el).onclick = () => cocher(id);
-    $(".tache-texte", el).onclick = () => modifierTache(id);
+    $(".tache-texte", el).onclick = (e) => {
+      const lien = e.target.closest("[data-lien]");
+      if (lien) return window.open(lien.dataset.lien, "_blank", "noopener");
+      modifierTache(id);
+    };
   }
 }
 
@@ -2260,3 +2278,173 @@ $("#faceid-actif").onchange = async (e) => {
     toast(messageErreurFaceId(x), true);
   }
 };
+
+// =====================================================================
+// GARDER UNE IDÉE → liste « Idées à tourner · resto »
+// =====================================================================
+async function garderIdee(slug, texte, lien = null, bouton = null) {
+  if (!listesEtat.charge) await chargerListes();
+  const titre = `Idées à tourner · ${nomCourt(slug)}`;
+  try {
+    let l = listesEtat.listes.find((x) => x.titre === titre && !x.privee);
+    if (!l) {
+      const { data, error } = await sb.from("app_listes").insert({ titre, emoji: "💡", privee: false }).select().single();
+      if (error) throw error;
+      l = data;
+      listesEtat.listes.push(l);
+    }
+    const { data: t, error } = await sb.from("app_taches").insert({ liste_id: l.id, texte: Array.from(texte).slice(0, 300).join(""), lien }).select().single();
+    if (error) throw error;
+    listesEtat.taches.push(t);
+    dessinerListes();
+    if (bouton) {
+      bouton.textContent = "✓ Gardée";
+      bouton.disabled = true;
+    }
+    toast(`⭐ Gardée dans « ${titre} »`);
+  } catch (e) {
+    toast(e.message ?? String(e), true);
+  }
+}
+
+// =====================================================================
+// STATS · AVIS GOOGLE
+// =====================================================================
+const MARQUES = { "chien-fou": "Le Chien Fou", "chien-jaune": "Le Chien Jaune", "chat-vert": "Le Chat Vert", barback: "Barback" };
+const etoilesTexte = (n) => (n == null ? "—" : n.toFixed(1).replace(".", ","));
+function resumeAvis(avis) {
+  const notes = avis.filter((a) => a.stars);
+  return {
+    nb: avis.length,
+    moyenne: notes.length ? notes.reduce((s, a) => s + a.stars, 0) / notes.length : null,
+    repartition: [1, 2, 3, 4, 5].map((n) => notes.filter((a) => a.stars === n).length),
+  };
+}
+
+async function afficherAvisStats() {
+  const slug = etat.compteStats;
+  const zone = $("#zone-avis-stats");
+  const marque = MARQUES[slug];
+  if (!marque) return (zone.innerHTML = "");
+  const jours = periode;
+  const demande = `${slug}:${jours}`;
+  zone.dataset.demande = demande;
+  zone.innerHTML = `<div class="carte">${attente("Je compte les avis…")}</div>`;
+  const fin = new Date();
+  const debut = new Date(fin.getTime() - jours * 864e5);
+  const avant = new Date(debut.getTime() - jours * 864e5);
+  const [{ data: avis }, { data: lieux }] = await Promise.all([
+    sb.from("avis_google").select("review_id,restaurant,stars,created,comment").ilike("restaurant", `${marque}%`).gte("created", avant.toISOString()).order("created", { ascending: false }).limit(3000),
+    sb.from("avis_google_lieux").select("*").ilike("restaurant", `${marque}%`),
+  ]);
+  if (zone.dataset.demande !== demande) return;
+  const tous = avis ?? [];
+  const periodeAvis = tous.filter((a) => new Date(a.created) >= debut);
+  const r = resumeAvis(periodeAvis);
+  const p = resumeAvis(tous.filter((a) => new Date(a.created) < debut));
+  const restos = [...new Set([...(lieux ?? []).map((l) => l.restaurant), ...periodeAvis.map((a) => a.restaurant)])].sort();
+  const max = Math.max(1, ...r.repartition);
+  const evolNote = r.moyenne != null && p.moyenne != null ? r.moyenne - p.moyenne : null;
+  zone.innerHTML = `
+    <div class="carte avis-stats">
+      <div class="as-haut">
+        <div class="as-note"><b>${etoilesTexte(r.moyenne)}</b><span>★</span></div>
+        <div class="as-infos">
+          <div><b>${r.nb}</b> avis sur ${jours} jours ${evolution(r.nb, p.nb)}</div>
+          <div class="meta">Note moyenne de la période${evolNote != null && Math.abs(evolNote) >= 0.05 ? ` · <span class="evol ${evolNote > 0 ? "hausse" : "baisse"}">${evolNote > 0 ? "▲" : "▼"} ${Math.abs(evolNote).toFixed(1).replace(".", ",")}</span>` : ""}</div>
+        </div>
+      </div>
+      ${r.nb ? `<div class="as-barres">${[5, 4, 3, 2, 1].map((n) => `
+        <div class="as-barre"><span>${n}★</span><i><b style="width:${(r.repartition[n - 1] / max) * 100}%" class="n${n}"></b></i><em>${r.repartition[n - 1]}</em></div>`).join("")}</div>` : `<p class="sous">Aucun avis sur cette période.</p>`}
+      ${restos.length ? `<div class="as-lieux">${restos.map((nom) => {
+        const l = (lieux ?? []).find((x) => x.restaurant === nom);
+        const rr = resumeAvis(periodeAvis.filter((a) => a.restaurant === nom));
+        return `<div class="as-lieu"><span>${esc(nom.replace(marque, "").trim() || nom)}</span>
+          <span class="meta">${rr.nb} avis${rr.moyenne != null ? ` · ${etoilesTexte(rr.moyenne)}★` : ""}</span>
+          ${l?.note_moyenne ? `<span class="as-google" title="Note Google globale">${etoilesTexte(Number(l.note_moyenne))}★ <small>${Number(l.nb_avis ?? 0).toLocaleString("fr-FR")}</small></span>` : ""}</div>`;
+      }).join("")}</div>` : ""}
+      ${(lieux ?? []).length ? "" : `<p class="aide" style="margin-top:10px">Les notes Google globales et tous les avis positifs arrivent avec le relevé quotidien des avis (à 10 h).</p>`}
+    </div>
+    <div class="carte" id="as-themes">${periodeAvis.some((a) => (a.comment ?? "").length > 15) ? attente("Je lis les avis pour voir ce qui revient…") : `<p class="sous">Pas assez d'avis avec du texte sur cette période pour voir ce qui revient.</p>`}</div>`;
+  if (!periodeAvis.some((a) => (a.comment ?? "").length > 15)) return;
+  try {
+    const t = await instaApi("avis_themes", { restos, debut: debut.toISOString(), fin: fin.toISOString() });
+    if (zone.dataset.demande !== demande) return;
+    $("#as-themes").innerHTML = `
+      <h3 class="titre-carte">Ce qui revient dans les avis</h3>
+      ${t.critiques?.length ? `<div class="titre-section">À améliorer</div>${t.critiques.map((x) => `
+        <div class="theme critique"><div><b>${esc(x.sujet)}</b>${x.exemple ? `<small>« ${esc(x.exemple)} »</small>` : ""}</div><span>${x.nb}</span></div>`).join("")}` : ""}
+      ${t.forts?.length ? `<div class="titre-section">Points forts</div>${t.forts.map((x) => `
+        <div class="theme fort"><div><b>${esc(x.sujet)}</b></div><span>${x.nb}</span></div>`).join("")}` : ""}
+      ${!t.critiques?.length && !t.forts?.length ? `<p class="sous">Rien de marquant pour l'instant.</p>` : ""}`;
+  } catch (e) {
+    if (zone.dataset.demande === demande) $("#as-themes").innerHTML = `<p class="erreur">${esc(e.message)}</p>`;
+  }
+}
+
+// =====================================================================
+// RAPPORT (période au choix, lien + PDF)
+// =====================================================================
+const isoJour = (d) => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+function presetsRapport() {
+  const auj = new Date();
+  const y = auj.getFullYear(), m = auj.getMonth();
+  return {
+    mois: [new Date(y, m, 1), auj],
+    "mois-dernier": [new Date(y, m - 1, 1), new Date(y, m, 0)],
+    "3-mois": [new Date(y, m - 2, 1), auj],
+    "30-jours": [new Date(auj.getTime() - 29 * 864e5), auj],
+  };
+}
+
+async function ouvrirRapport() {
+  etat.feuille = { type: "rapport" };
+  const p = presetsRapport();
+  const c = ouvrirFeuille(`
+    <h2>Rapport</h2>
+    <p class="sous" style="margin-top:0">Avis Google et Insta sur la période de ton choix, à partager par lien ou en PDF.</p>
+    <div class="champ-label">Période</div>
+    <div class="puces petites" id="r-presets">
+      <button class="puce actif" data-p="mois">Ce mois-ci</button>
+      <button class="puce" data-p="mois-dernier">Mois dernier</button>
+      <button class="puce" data-p="30-jours">30 derniers jours</button>
+      <button class="puce" data-p="3-mois">3 derniers mois</button>
+    </div>
+    <div class="rangee dates-precises">
+      <label>Du<input type="date" id="r-debut" value="${isoJour(p.mois[0])}"></label>
+      <label>Au<input type="date" id="r-fin" value="${isoJour(p.mois[1])}"></label>
+    </div>
+    <div class="champ-label">Restos</div>
+    <div class="puces" id="r-marques">${Object.entries(MARQUES).map(([s, n]) => `<button class="puce actif" data-s="${s}">${PASTILLE[s] ?? "•"} ${esc(n.replace(/^Le /, ""))}</button>`).join("")}</div>
+    <div class="actions"><button class="bouton plein-large" id="r-creer">Créer le rapport</button></div>
+    <p class="aide" style="text-align:center">Compte 1 à 2 minutes : je récupère tous les chiffres.</p>
+    <div id="r-anciens"></div>`);
+  for (const b of $$("#r-presets .puce", c)) {
+    b.onclick = () => {
+      $$("#r-presets .puce", c).forEach((x) => x.classList.toggle("actif", x === b));
+      const [d, f] = presetsRapport()[b.dataset.p];
+      $("#r-debut", c).value = isoJour(d);
+      $("#r-fin", c).value = isoJour(f);
+    };
+  }
+  for (const i of $$("#r-debut, #r-fin", c)) i.oninput = () => $$("#r-presets .puce", c).forEach((x) => x.classList.remove("actif"));
+  for (const b of $$("#r-marques .puce", c)) b.onclick = () => b.classList.toggle("actif");
+  $("#r-creer", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    const marques = $$("#r-marques .puce.actif", c).map((b) => b.dataset.s);
+    if (!marques.length) return toast("Choisis au moins un resto.", true);
+    try {
+      const r = await instaApi("rapport_creer", { debut: $("#r-debut", c).value, fin: $("#r-fin", c).value, marques });
+      fermerFeuille();
+      location.href = `rapport.html?id=${r.id}&app=1`;
+    } catch (x) {
+      toast(x.message, true);
+    }
+  });
+  const { data } = await sb.from("app_rapports").select("id,titre,created_at,cree_par").order("created_at", { ascending: false }).limit(5);
+  if (data?.length && $("#r-anciens", c)) {
+    $("#r-anciens", c).innerHTML = `<div class="titre-section">Derniers rapports</div><div class="groupe">${data.map((r) => `
+      <a class="ligne-outil" href="rapport.html?id=${r.id}&app=1"><span class="lo-texte"><b>${esc(r.titre ?? "Rapport")}</b><small>par ${esc(r.cree_par ?? "?")} · ${dateCourte(r.created_at)}</small></span>
+      <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>`).join("")}</div>`;
+  }
+}
+$("#ouvrir-rapport").onclick = ouvrirRapport;
