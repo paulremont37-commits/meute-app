@@ -121,17 +121,9 @@
         </div>
 
         <div class="seg" data-seg-contenu="jour">
-          <h3 class="titre-bloc">À poster aujourd'hui</h3>
+          <div class="avis-tete"><h3 class="titre-bloc" id="titre-jour">À poster aujourd'hui</h3><button class="bouton discret petit" id="verif-insta">Vérifier sur Insta</button></div>
+          <p class="sous" style="margin:-4px 2px 12px">Coché tout seul quand la publi est vue sur Insta (vérif toutes les heures).</p>
           <div id="liste-rappels" class="liste"></div>
-          <h3 class="titre-bloc">Planning de la semaine</h3>
-          <div class="carte">
-            <p class="sous">Une idée par créneau du planning édito, pour tous les comptes.</p>
-            <div class="rangee">
-              <button class="bouton" data-planning="0">Cette semaine</button>
-              <button class="bouton discret" data-planning="1">Semaine prochaine</button>
-            </div>
-            <div id="resultat-planning" class="resultat" hidden></div>
-          </div>
         </div>
 
         <div class="seg" data-seg-contenu="commentaires" hidden>
@@ -147,20 +139,23 @@
             <button class="outil" data-outil="reel"><span>🎬</span>Réels qui marchent<small>chez les restos du même style</small></button>
             <button class="outil" data-outil="post"><span>🖼</span>Posts qui marchent<small>chez les restos du même style</small></button>
             <button class="outil" data-outil="story"><span>📱</span>Stories<small>une séquence à filmer</small></button>
+            <button class="outil" data-outil="planning"><span>📅</span>Planning<small>une idée par créneau, tous les comptes</small></button>
           </div>
           <div id="zone-outil"></div>
         </div>
 
         <div class="seg" data-seg-contenu="stats" hidden>
-          <div class="carte">
-            <h3 class="titre-carte">Abonnés</h3>
-            <div id="graphe-abonnes" class="graphe"></div>
-          </div>
           <div class="puces" id="choix-compte-stats"></div>
+          <div class="puces" id="choix-periode">
+            <button class="puce actif" data-jours="7">7 jours</button>
+            <button class="puce" data-jours="14">14 jours</button>
+            <button class="puce" data-jours="30">30 jours</button>
+          </div>
+          <div id="zone-chiffres"></div>
           <div id="zone-stats"></div>
           <div class="carte">
-            <h3 class="titre-carte">Top publications · 30 jours</h3>
-            <div id="top-publis" class="liste compacte"></div>
+            <h3 class="titre-carte">Abonnés · 90 jours</h3>
+            <div id="graphe-abonnes" class="graphe"></div>
           </div>
         </div>
       </section>
@@ -175,6 +170,31 @@
         <div class="carte">
           <h3 class="titre-carte">Salut <span id="prenom"></span> 🐾</h3>
           <p class="sous" id="email-connecte"></p>
+          <form id="form-nom" class="rangee" style="margin-top:10px">
+            <input name="prenom" placeholder="Ton nom dans l'app" maxlength="30" required autocomplete="nickname">
+            <button class="bouton discret" type="submit">Enregistrer</button>
+          </form>
+          <p class="aide" style="margin:6px 0 0">C'est ce nom qu'on voit quand tu traites un avis ou coches une publi.</p>
+        </div>
+        <div class="carte">
+          <h3 class="titre-carte">Affichage</h3>
+          <div class="titre-section">Thème</div>
+          <div class="puces serrees" id="choix-theme">
+            <button class="puce" data-v="auto">Auto</button>
+            <button class="puce" data-v="clair">Clair</button>
+            <button class="puce" data-v="sombre">Sombre</button>
+          </div>
+          <div class="titre-section">Taille du texte</div>
+          <div class="puces serrees" id="choix-taille">
+            <button class="puce" data-v="normal">Normale</button>
+            <button class="puce" data-v="grand">Grande</button>
+          </div>
+          <div class="titre-section">Onglet à l'ouverture</div>
+          <div class="puces serrees" id="choix-demarrage">
+            <button class="puce" data-v="avis">Avis</button>
+            <button class="puce" data-v="insta">Insta</button>
+            <button class="puce" data-v="activite">Activité</button>
+          </div>
         </div>
         <div class="carte">
           <h3 class="titre-carte">Notifications</h3>
@@ -183,6 +203,7 @@
             <button class="bouton" id="activer-notifs">Activer les notifications</button>
             <button class="bouton discret" id="tester-notifs" hidden>Envoyer un test</button>
           </div>
+          <div id="types-notifs" style="margin-top:8px"></div>
         </div>
         <div class="carte">
           <h3 class="titre-carte">Mot de passe</h3>
@@ -192,7 +213,7 @@
           </form>
         </div>
         <button class="bouton discret plein-large" id="deconnexion">Se déconnecter</button>
-        <p class="version">La Meute · v1</p>
+        <p class="version">La Meute · v2</p>
       </section>
     </main>
 

@@ -8,6 +8,23 @@ const F = `${SB_URL}/functions/v1`;
 
 const sb = createClient(SB_URL, SB_CLE, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 
+// ---------- Préférences d'affichage (enregistrées sur ce téléphone) ----------
+const PREFS_DEF = { theme: "auto", taille: "normal", demarrage: "avis" };
+const prefs = { ...PREFS_DEF, ...JSON.parse(localStorage.getItem("meute:prefs") || "{}") };
+const sombreSysteme = window.matchMedia("(prefers-color-scheme: dark)");
+function appliquerPrefs() {
+  const sombre = prefs.theme === "sombre" || (prefs.theme === "auto" && sombreSysteme.matches);
+  document.documentElement.dataset.theme = sombre ? "sombre" : "clair";
+  document.documentElement.dataset.taille = prefs.taille;
+  document.querySelector('meta[name="theme-color"]').setAttribute("content", sombre ? "#151412" : "#EFE7DA");
+}
+function enregistrerPrefs() {
+  localStorage.setItem("meute:prefs", JSON.stringify(prefs));
+  appliquerPrefs();
+}
+sombreSysteme.addEventListener?.("change", appliquerPrefs);
+appliquerPrefs();
+
 // ---------- Petits outils ----------
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -219,7 +236,7 @@ $("#form-nouveau-mdp").onsubmit = async (e) => {
 async function entrer(session) {
   etat.session = session;
   const email = session.user.email;
-  const { data: m } = await sb.from("app_membres").select("prenom").ilike("email", email).maybeSingle();
+  const { data: m } = await sb.from("app_membres").select("prenom,notifs").ilike("email", email).maybeSingle();
   if (!m) {
     await sb.auth.signOut();
     montrer("ecran-connexion");
@@ -227,13 +244,14 @@ async function entrer(session) {
     $("#erreur-connexion").hidden = false;
     return;
   }
-  etat.moi = { prenom: m.prenom, email };
+  etat.moi = { prenom: m.prenom, email, notifs: m.notifs ?? {} };
   $("#prenom").textContent = m.prenom;
+  $("#form-nom [name=prenom]").value = m.prenom;
   $("#email-connecte").textContent = email;
   montrer("app");
   await chargerReferentiels();
   brancherTempsReel();
-  aller((location.hash || "#avis").slice(1).split("&")[0] || "avis");
+  aller(location.hash.length > 1 ? location.hash.slice(1).split("&")[0] : prefs.demarrage);
   toutRafraichir();
   majNotifs();
 }
@@ -253,7 +271,10 @@ function aller(vue) {
     $("#badge-activite").hidden = true;
     chargerActivite();
   }
-  if (vue === "reglages") majNotifs();
+  if (vue === "reglages") {
+    majNotifs();
+    dessinerTypesNotifs();
+  }
 }
 for (const b of $$("#barre button")) b.onclick = () => aller(b.dataset.aller);
 
@@ -297,7 +318,7 @@ async function chargerReferentiels() {
   dessinerPucesComptes();
 }
 
-const PASTILLE = { "chien-fou": "⚫", "chien-jaune": "🟡", "chat-vert": "🟢", barback: "🔴" };
+const PASTILLE = { get "chien-fou"() { return document.documentElement.dataset.theme === "sombre" ? "⚪" : "⚫"; }, "chien-jaune": "🟡", "chat-vert": "🟢", barback: "🔴" };
 const nomCourt = (slug) => (etat.comptes.find((c) => c.slug === slug)?.nom ?? slug ?? "").replace(/^Le /, "");
 
 function dessinerPucesComptes() {
@@ -315,7 +336,10 @@ function dessinerPucesComptes() {
     }
   };
   rendu("#choix-compte", "compteChoisi", () => outilActif && ouvrirOutil(outilActif));
-  rendu("#choix-compte-stats", "compteStats", () => afficherRecap());
+  rendu("#choix-compte-stats", "compteStats", () => {
+    afficherChiffres();
+    afficherRecap();
+  });
 }
 
 function toutRafraichir() {
@@ -572,12 +596,22 @@ const COCHE = `<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="n
 const FORMATS = { REEL: "Réel", POST: "Post", STORY: "Story" };
 const jourParis = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
 
+let listePreparee = false;
 async function chargerRappels() {
   const jour = jourParis();
+  $("#titre-jour").textContent = "À poster · " + new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   const { data } = await sb.from("insta_rappels").select("*").eq("jour", jour).order("ordre");
   const zone = $("#liste-rappels");
   if (!data?.length) {
-    zone.innerHTML = vide("La liste du jour arrive vers 9 h 45, d'après le planning édito.");
+    // La liste se crée d'après le planning édito : on la demande si le bot ne l'a pas encore faite
+    if (!listePreparee) {
+      listePreparee = true;
+      zone.innerHTML = attente("Je prépare la liste du jour…");
+      instaApi("rappels_preparer", {}).catch(() => {});
+      setTimeout(() => chargerRappels(), 12_000);
+      return;
+    }
+    zone.innerHTML = vide("Rien à poster aujourd'hui d'après le planning édito.");
     return;
   }
   zone.innerHTML = data.map((l) => `
@@ -600,12 +634,8 @@ async function chargerRappels() {
   }
 }
 
-for (const b of $$("[data-planning]")) {
-  b.onclick = () => genererPlanning(Number(b.dataset.planning), false, b);
-}
 async function genererPlanning(offset, inverser, bouton) {
   const zone = $("#resultat-planning");
-  zone.hidden = false;
   zone.innerHTML = attente("Je prépare une idée par créneau… (jusqu'à 1 min)");
   const lancer = async () => {
     try {
@@ -639,6 +669,15 @@ async function chargerCommentaires() {
     </button>`).join("");
   for (const b of $$("[data-com]", zone)) b.onclick = () => ouvrirCommentaire(b.dataset.com);
 }
+
+$("#verif-insta").onclick = (e) => occupe(e.currentTarget, async () => {
+  try {
+    await instaApi("rappels_verifier", {});
+    toast("Je regarde sur Insta, ça se coche tout seul d'ici 30 secondes.");
+  } catch (x) {
+    toast(x.message, true);
+  }
+});
 
 $("#scan-com").onclick = (e) => occupe(e.currentTarget, async () => {
   try {
@@ -711,6 +750,18 @@ for (const b of $$("[data-outil]")) {
 function ouvrirOutil(outil) {
   outilActif = outil;
   const zone = $("#zone-outil");
+  if (outil === "planning") {
+    zone.innerHTML = `<div class="carte">
+      <h3 class="titre-carte">📅 Planning de la semaine</h3>
+      <p class="sous">Une idée pour chaque créneau du planning édito, tous les comptes.</p>
+      <div class="rangee" style="margin-top:10px">
+        <button class="bouton" data-planning="0">Cette semaine</button>
+        <button class="bouton discret" data-planning="1">Semaine prochaine</button>
+      </div>
+      <div id="resultat-planning" class="resultat"></div></div>`;
+    for (const b of $$("[data-planning]", zone)) b.onclick = () => genererPlanning(Number(b.dataset.planning), false, b);
+    return;
+  }
   const c = etat.comptes.find((x) => x.slug === etat.compteChoisi);
   if (!c) return (zone.innerHTML = vide("Choisis d'abord un compte."));
   if (outil === "legende") return outilLegende(zone, c);
@@ -832,10 +883,70 @@ function afficherLegende(res, r) {
 
 // ---------- Stats ----------
 const COULEURS = { "chien-fou": "#141414", "chien-jaune": "#b08a3e", "chat-vert": "#3f6b45", barback: "#a33a2c" };
+const sombreActif = () => document.documentElement.dataset.theme === "sombre";
+const couleur = (s) => (s === "chien-fou" && sombreActif() ? "#efe7da" : COULEURS[s] ?? "#8a8174");
+let periode = 7;
+for (const b of $$("#choix-periode .puce")) {
+  b.onclick = () => {
+    $$("#choix-periode .puce").forEach((x) => x.classList.toggle("actif", x === b));
+    periode = Number(b.dataset.jours);
+    afficherChiffres();
+  };
+}
 async function chargerStats() {
-  dessinerAbonnes();
+  afficherChiffres();
   afficherRecap();
-  chargerTop();
+  dessinerAbonnes();
+}
+
+const cacheChiffres = new Map();
+function evolution(a, b) {
+  if (a == null || b == null || !b) return "";
+  const p = ((a - b) / b) * 100;
+  if (Math.abs(p) < 0.5) return `<span class="evol">=</span>`;
+  return `<span class="evol ${p > 0 ? "hausse" : "baisse"}">${p > 0 ? "▲" : "▼"} ${Math.abs(p).toFixed(0)} %</span>`;
+}
+async function afficherChiffres() {
+  const slug = etat.compteStats;
+  const zone = $("#zone-chiffres");
+  const c = etat.comptes.find((x) => x.slug === slug);
+  if (!c) return (zone.innerHTML = "");
+  if (!c.ig_username) return (zone.innerHTML = `<div class="carte"><p class="sous">${esc(c.nom)} n'est pas encore connecté à Instagram.</p></div>`);
+  const cle = `${slug}:${periode}`;
+  const demande = { slug, periode };
+  etat.demandeStats = demande;
+  let r = cacheChiffres.get(cle);
+  if (!r || Date.now() - r.t > 10 * 60_000) {
+    zone.innerHTML = `<div class="carte">${attente(`Je récupère les chiffres des ${periode} derniers jours…`)}</div>`;
+    try {
+      r = { t: Date.now(), d: await instaApi("stats_periode", { slug, jours: periode }) };
+      cacheChiffres.set(cle, r);
+    } catch (x) {
+      if (etat.demandeStats === demande) zone.innerHTML = `<div class="carte"><p class="erreur">${esc(x.message)}</p></div>`;
+      return;
+    }
+  }
+  if (etat.demandeStats !== demande) return; // l'utilisateur a changé de compte ou de période entre-temps
+  const { courant: k, precedent: p, abonnes, publis } = r.d;
+  const tuile = (libelle, v, avant) => `<div class="tuile"><div class="libelle">${libelle}</div><div class="chiffre">${n(v)}</div>${evolution(v, avant)}</div>`;
+  const tri = [...publis].sort((a, b) => (b.vues ?? b.portee ?? 0) - (a.vues ?? a.portee ?? 0));
+  zone.innerHTML = `<div class="carte">
+    <div class="avis-tete"><h3 class="titre-carte">${esc(c.nom)} · ${periode} jours</h3><span class="meta">${abonnes != null ? `${n(abonnes)} abonnés` : ""}</span></div>
+    <div class="tuiles">
+      ${tuile("Vues", k.vues, p.vues)}
+      ${tuile("Comptes touchés", k.portee, p.portee)}
+      ${tuile("Interactions", k.interactions, p.interactions)}
+      ${tuile("Visites du profil", k.visites, p.visites)}
+      ${tuile("Nouveaux abonnés", k.abonnes_gagnes, p.abonnes_gagnes)}
+      ${tuile("Publications", publis.length, null)}
+    </div>
+    <p class="meta">Comparé aux ${periode} jours d'avant.</p>
+    ${tri.length ? `<div class="titre-section">Publications de la période</div>` + tri.map((m) => `<a class="publi" href="${esc(m.permalink)}" target="_blank" rel="noopener">
+      ${m.image ? `<img src="${esc(m.image)}" alt="" loading="lazy">` : `<span class="vignette">${m.type === "Réel" ? "🎬" : "🖼"}</span>`}
+      <span><b>${esc(m.type)}</b> · ${dateCourte(m.timestamp)} · <b>${n(m.vues ?? m.portee)}</b> ${m.vues != null ? "vues" : "comptes touchés"}
+      <span class="chiffres" style="display:block">❤️ ${n(m.likes)} · 💬 ${n(m.comments)} · 🔁 ${n(m.partages)} · 🔖 ${n(m.enregistrements)}</span>
+      <span class="meta" style="display:block">${esc((m.caption || "").replace(/\s+/g, " ").slice(0, 70))}</span></span></a>`).join("") : `<p class="sous">Aucune publication sur la période.</p>`}
+  </div>`;
 }
 
 async function dessinerAbonnes() {
@@ -848,6 +959,8 @@ async function dessinerAbonnes() {
   if (!slugs.length) return (zone.innerHTML = `<p class="sous">Les relevés d'abonnés arrivent avec les stats de chaque semaine.</p>`);
   // Une courbe par compte, chacune sur son échelle : on montre l'évolution (en %), pas le niveau
   const W = 360, H = 190, M = { g: 46, d: 8, h: 10, b: 22 };
+  const css = getComputedStyle(document.documentElement);
+  const cLigne = css.getPropertyValue("--ligne").trim(), cDoux = css.getPropertyValue("--doux").trim();
   const ts = slugs.flatMap((s) => series[s].map((p) => p.t));
   const t0 = Math.min(...ts), t1 = Math.max(...ts) || t0 + 1;
   const evol = (s) => series[s].map((p) => ({ t: p.t, v: (p.v / series[s][0].v - 1) * 100 }));
@@ -858,19 +971,19 @@ async function dessinerAbonnes() {
   v1 += pad;
   const x = (t) => M.g + ((t - t0) / Math.max(1, t1 - t0)) * (W - M.g - M.d);
   const y = (v) => M.h + (1 - (v - v0) / (v1 - v0)) * (H - M.h - M.b);
-  const grad = [v0 + pad, 0, v1 - pad].map((v) => `<line x1="${M.g}" x2="${W - M.d}" y1="${y(v)}" y2="${y(v)}" stroke="#d8ccb8" stroke-width="1" ${v === 0 ? "" : 'stroke-dasharray="3 4"'}/><text x="${M.g - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6b6357">${v > 0 ? "+" : ""}${v.toFixed(1).replace(".", ",")} %</text>`).join("");
+  const grad = [v0 + pad, 0, v1 - pad].map((v) => `<line x1="${M.g}" x2="${W - M.d}" y1="${y(v)}" y2="${y(v)}" stroke="${cLigne}" stroke-width="1" ${v === 0 ? "" : 'stroke-dasharray="3 4"'}/><text x="${M.g - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="${cDoux}">${v > 0 ? "+" : ""}${v.toFixed(1).replace(".", ",")} %</text>`).join("");
   const courbes = slugs.map((s) => {
     const pts = evol(s);
     const d = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
     const der = pts[pts.length - 1];
-    return `<path d="${d}" fill="none" stroke="${COULEURS[s] ?? "#6b6357"}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(der.t)}" cy="${y(der.v)}" r="3.5" fill="${COULEURS[s] ?? "#6b6357"}"/>`;
+    return `<path d="${d}" fill="none" stroke="${couleur(s)}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(der.t)}" cy="${y(der.v)}" r="3.5" fill="${couleur(s)}"/>`;
   }).join("");
-  const dates = `<text x="${M.g}" y="${H - 6}" font-size="11" fill="#6b6357">${dateCourte(new Date(t0).toISOString())}</text><text x="${W - M.d}" y="${H - 6}" font-size="11" fill="#6b6357" text-anchor="end">${dateCourte(new Date(t1).toISOString())}</text>`;
+  const dates = `<text x="${M.g}" y="${H - 6}" font-size="11" fill="${cDoux}">${dateCourte(new Date(t0).toISOString())}</text><text x="${W - M.d}" y="${H - 6}" font-size="11" fill="${cDoux}" text-anchor="end">${dateCourte(new Date(t1).toISOString())}</text>`;
   zone.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Évolution des abonnés">${grad}${courbes}${dates}</svg>
     <div class="legende-graphe">${slugs.map((s) => {
       const p = series[s];
       const der = p[p.length - 1].v, diff = der - p[0].v;
-      return `<span style="--c:${COULEURS[s] ?? "#6b6357"}">${esc(nomCourt(s))} · <b>${n(der)}</b> (${diff >= 0 ? "+" : "−"}${n(Math.abs(diff))})</span>`;
+      return `<span style="--c:${couleur(s)}">${esc(nomCourt(s))} · <b>${n(der)}</b> (${diff >= 0 ? "+" : "−"}${n(Math.abs(diff))})</span>`;
     }).join("")}</div>`;
 }
 
@@ -882,7 +995,7 @@ async function afficherRecap() {
   const { data } = await sb.from("app_fil").select("*").eq("type", "stats").eq("cle", slug).order("created_at", { ascending: false }).limit(1);
   const r = data?.[0];
   zone.innerHTML = `<div class="carte">
-    <div class="avis-tete"><h3 class="titre-carte">${esc(c?.nom ?? slug)}</h3><button class="bouton discret petit" id="maj-stats">🔄 Actualiser</button></div>
+    <div class="avis-tete"><h3 class="titre-carte">Analyse de la semaine</h3><button class="bouton discret petit" id="maj-stats">🔄 Actualiser</button></div>
     ${r ? `<p class="meta">Analyse du ${new Date(r.created_at).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</p><div class="resultat">${htmlSur(r.corps)}</div>`
       : `<p class="sous">${c?.ig_username ? "Pas encore d'analyse ici : appuie sur Actualiser (environ 1 min)." : "Ce compte n'est pas encore connecté à Instagram."}</p>`}
   </div>`;
@@ -899,7 +1012,7 @@ async function afficherRecap() {
   });
 }
 
-async function chargerTop() {
+async function _chargerTopAncien() {
   const depuis = new Date(Date.now() - 30 * 86400e3).toISOString();
   const { data } = await sb.from("insta_stats").select("*").gte("posted_at", depuis).order("snapshot_date", { ascending: false }).limit(400);
   const parMedia = new Map();
@@ -979,7 +1092,7 @@ async function majNotifs() {
 async function enregistrerAbo(abo) {
   const j = abo.toJSON();
   const { error } = await sb.from("app_push_abos").upsert({
-    endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200), user_id: etat.session.user.id,
+    endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200), user_id: etat.session.user.id, email: etat.moi.email,
   });
   if (error) throw new Error(error.message);
 }
@@ -1008,6 +1121,56 @@ $("#tester-notifs").onclick = (e) => occupe(e.currentTarget, async () => {
     toast(x.message, true);
   }
 });
+
+$("#form-nom").onsubmit = async (e) => {
+  e.preventDefault();
+  const prenom = String(new FormData(e.target).get("prenom")).trim().slice(0, 30);
+  if (!prenom) return;
+  const { error } = await sb.from("app_membres").update({ prenom }).ilike("email", etat.moi.email);
+  if (error) return toast(error.message, true);
+  etat.moi.prenom = prenom;
+  $("#prenom").textContent = prenom;
+  toast("C'est noté ✅");
+};
+
+function pucesReglage(sel, cle) {
+  for (const b of $$(`${sel} .puce`)) {
+    b.classList.toggle("actif", b.dataset.v === prefs[cle]);
+    b.onclick = () => {
+      prefs[cle] = b.dataset.v;
+      enregistrerPrefs();
+      $$(`${sel} .puce`).forEach((x) => x.classList.toggle("actif", x === b));
+      if (cle === "theme" || cle === "taille") dessinerAbonnes();
+    };
+  }
+}
+pucesReglage("#choix-theme", "theme");
+pucesReglage("#choix-taille", "taille");
+pucesReglage("#choix-demarrage", "demarrage");
+
+const TYPES_NOTIFS = [
+  ["avis", "Avis négatifs", "dès qu'un nouvel avis 1-3★ arrive"],
+  ["verif", "Avis à vérifier", "4-5★ avec une critique"],
+  ["auto", "Réponses auto", "le récap des réponses publiées le matin"],
+  ["commentaire", "Commentaires Insta", "sans réponse"],
+  ["rappel", "À poster aujourd'hui", "à 10 h et à 16 h s'il reste des publis"],
+  ["info", "Infos", "stats de la semaine prêtes, Gemini saturé…"],
+  ["erreur", "Erreurs", "publication ratée, connexion Insta à refaire…"],
+];
+function dessinerTypesNotifs() {
+  const zone = $("#types-notifs");
+  const n = etat.moi?.notifs ?? {};
+  zone.innerHTML = `<div class="titre-section">Je veux être prévenu pour</div>` + TYPES_NOTIFS.map(([k, titre, detail]) => `
+    <label class="reglage"><span>${titre}<small>${detail}</small></span>
+      <span class="interrupteur"><input type="checkbox" data-type="${k}" ${n[k] === false ? "" : "checked"}><span></span></span></label>`).join("");
+  for (const c of $$("input[data-type]", zone)) {
+    c.onchange = async () => {
+      etat.moi.notifs = { ...etat.moi.notifs, [c.dataset.type]: c.checked };
+      const { error } = await sb.from("app_membres").update({ notifs: etat.moi.notifs }).ilike("email", etat.moi.email);
+      if (error) toast(error.message, true);
+    };
+  }
+}
 
 $("#form-changer-mdp").onsubmit = async (e) => {
   e.preventDefault();
