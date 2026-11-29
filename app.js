@@ -1,0 +1,1029 @@
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+// ---------- Configuration ----------
+const SB_URL = "https://goceasaevwwxrgxrovmg.supabase.co";
+const SB_CLE = "sb_publishable_Mnmx33Z16HwuZEJfPAaZIw_UG4FchtU";
+const VAPID = "BBoPB_5U3nDxMRTNTJ_9K7fzvm36lfqYCLjMpVhrkU5i7KJH0xK_cv8rErRx5HAqx0Wia8QeP4VsjBTh7OFxIVU";
+const F = `${SB_URL}/functions/v1`;
+
+const sb = createClient(SB_URL, SB_CLE, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+
+// ---------- Petits outils ----------
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const estIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const estMobile = estIOS || /android/i.test(navigator.userAgent);
+const installee = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+const etat = {
+  session: null,
+  moi: null, // { prenom, email }
+  vue: "avis",
+  comptes: [],
+  lieux: [],
+  avis: [],
+  commentaires: [],
+  compteChoisi: null,
+  compteStats: null,
+  histo: { page: 0, type: "tous", resto: "" },
+  derniereVueActivite: Number(localStorage.getItem("meute:vu-activite") || 0),
+};
+
+function toast(msg, erreur = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "toast" + (erreur ? " erreur" : "");
+  t.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (t.hidden = true), erreur ? 5000 : 2600);
+}
+
+const nf = new Intl.NumberFormat("fr-FR");
+const n = (x) => (x == null ? "–" : nf.format(Math.round(x)));
+function dateCourte(iso) {
+  if (!iso) return "";
+  return new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+}
+function ilYa(iso) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "à l'instant";
+  if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
+  if (s < 7 * 86400) return new Date(iso).toLocaleDateString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" });
+  return dateCourte(iso);
+}
+const etoiles = (k) => "★".repeat(k || 0) + "☆".repeat(Math.max(0, 5 - (k || 0)));
+
+/** Rend le HTML des bots (style Telegram : b, i, a, code + retours à la ligne) sans risque. */
+function htmlSur(source) {
+  const doc = new DOMParser().parseFromString(`<div>${String(source ?? "").replace(/\n/g, "<br>")}</div>`, "text/html");
+  const OK = new Set(["B", "STRONG", "I", "EM", "A", "BR", "CODE", "U"]);
+  const nettoyer = (el) => {
+    for (const enfant of [...el.childNodes]) {
+      if (enfant.nodeType === 3) continue;
+      if (enfant.nodeType !== 1 || !OK.has(enfant.tagName)) {
+        enfant.replaceWith(...(enfant.nodeType === 1 ? [...enfant.childNodes] : []));
+        continue;
+      }
+      const href = enfant.getAttribute("href");
+      for (const a of [...enfant.attributes]) enfant.removeAttribute(a.name);
+      if (enfant.tagName === "A" && href && /^https?:\/\//.test(href)) {
+        enfant.setAttribute("href", href);
+        enfant.setAttribute("target", "_blank");
+        enfant.setAttribute("rel", "noopener");
+      }
+      nettoyer(enfant);
+    }
+  };
+  const racine = doc.body.firstChild;
+  nettoyer(racine);
+  return racine.innerHTML;
+}
+
+function attente(texte) {
+  return `<div class="attente"><div class="roue"></div><div>${esc(texte)}</div></div>`;
+}
+function vide(texte) {
+  return `<div class="vide"><img src="icons/patte.svg" alt="" style="width:30px;opacity:.25;display:block;margin:0 auto 8px">${esc(texte)}</div>`;
+}
+
+async function occupe(bouton, fn) {
+  const avant = bouton.innerHTML;
+  bouton.disabled = true;
+  bouton.innerHTML = `<span class="roue"></span>${avant}`;
+  try {
+    return await fn();
+  } finally {
+    bouton.disabled = false;
+    bouton.innerHTML = avant;
+  }
+}
+
+/** Appel aux fonctions Supabase avec le jeton de connexion. */
+async function api(chemin, corps = {}, delai = 150_000) {
+  const { data } = await sb.auth.getSession();
+  const jeton = data.session?.access_token;
+  const r = await fetch(`${F}/${chemin}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: SB_CLE, ...(jeton ? { Authorization: `Bearer ${jeton}` } : {}) },
+    body: JSON.stringify(corps),
+    signal: AbortSignal.timeout(delai),
+  }).catch((e) => {
+    throw new Error(e.name === "TimeoutError" ? "Ça prend trop de temps, réessaie dans un moment." : "Pas de connexion internet ?");
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || `Erreur ${r.status}`);
+  return j;
+}
+const avisApi = (action, corps) => api("avis-bot/app", { action, ...corps });
+const instaApi = (action, corps) => api("meute-app?job=insta", { action, ...corps });
+
+// ---------- Écrans ----------
+function montrer(id) {
+  for (const e of ["ecran-installer", "ecran-connexion", "ecran-nouveau-mdp"]) $("#" + e).hidden = e !== id;
+  $("#app").hidden = id !== "app";
+}
+
+async function demarrer() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      if (e.data?.type === "aller") aller(new URL(e.data.url).hash.slice(1) || "avis");
+    });
+  }
+
+  sb.auth.onAuthStateChange((evt, session) => {
+    if (evt === "PASSWORD_RECOVERY") return montrer("ecran-nouveau-mdp");
+    if (evt === "SIGNED_OUT") {
+      etat.session = null;
+      montrer("ecran-connexion");
+    }
+    if (evt === "TOKEN_REFRESHED") etat.session = session;
+  });
+
+  // Sur téléphone, l'app doit être installée sur l'écran d'accueil
+  if (estMobile && !installee() && !sessionStorage.getItem("meute:safari")) {
+    montrer("ecran-installer");
+    if (!estIOS) $(".etapes").innerHTML = `<li><span class="num">1</span><div>Ouvre le menu <b>⋮</b> du navigateur et choisis <b>Installer l'application</b> (ou <b>Ajouter à l'écran d'accueil</b>).</div></li><li><span class="num">2</span><div>Ouvre <b>La Meute</b> depuis l'icône sur ton écran d'accueil.</div></li>`;
+    return;
+  }
+
+  const { data } = await sb.auth.getSession();
+  if (location.hash.includes("type=recovery")) return; // géré par PASSWORD_RECOVERY
+  if (!data.session) return montrer("ecran-connexion");
+  await entrer(data.session);
+}
+
+$("#continuer-safari").onclick = () => {
+  sessionStorage.setItem("meute:safari", "1");
+  demarrer();
+};
+
+// ---------- Connexion ----------
+let modeConnexion = "connexion";
+for (const b of $$(".onglets-mini button")) {
+  b.onclick = () => {
+    modeConnexion = b.dataset.mode;
+    $$(".onglets-mini button").forEach((x) => x.classList.toggle("actif", x === b));
+    $("#btn-connexion").textContent = modeConnexion === "connexion" ? "Se connecter" : "Créer mon compte";
+    $("#aide-inscription").hidden = modeConnexion !== "inscription";
+    $("#form-connexion [name=password]").autocomplete = modeConnexion === "connexion" ? "current-password" : "new-password";
+    $("#erreur-connexion").hidden = true;
+  };
+}
+
+$("#form-connexion").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const email = String(f.get("email")).trim().toLowerCase();
+  const password = String(f.get("password"));
+  const err = $("#erreur-connexion");
+  err.hidden = true;
+  await occupe($("#btn-connexion"), async () => {
+    try {
+      if (modeConnexion === "inscription") await api("meute-app?job=inscription", { email, password }, 30_000);
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw new Error(/invalid/i.test(error.message) ? "Email ou mot de passe incorrect." : error.message);
+      await entrer(data.session);
+    } catch (x) {
+      err.textContent = x.message;
+      err.hidden = false;
+    }
+  });
+};
+
+$("#mdp-oublie").onclick = async () => {
+  const email = String($("#form-connexion [name=email]").value).trim();
+  if (!email) return toast("Écris d'abord ton email au-dessus.", true);
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  if (error) return toast(error.message, true);
+  toast("Mail envoyé : ouvre le lien depuis ce téléphone.");
+};
+
+$("#form-nouveau-mdp").onsubmit = async (e) => {
+  e.preventDefault();
+  const password = String(new FormData(e.target).get("password"));
+  const { error } = await sb.auth.updateUser({ password });
+  if (error) {
+    $("#erreur-mdp").textContent = error.message;
+    $("#erreur-mdp").hidden = false;
+    return;
+  }
+  history.replaceState(null, "", location.pathname);
+  toast("Mot de passe changé ✅");
+  const { data } = await sb.auth.getSession();
+  if (data.session) entrer(data.session);
+};
+
+async function entrer(session) {
+  etat.session = session;
+  const email = session.user.email;
+  const { data: m } = await sb.from("app_membres").select("prenom").ilike("email", email).maybeSingle();
+  if (!m) {
+    await sb.auth.signOut();
+    montrer("ecran-connexion");
+    $("#erreur-connexion").textContent = "Ce compte n'a pas accès à l'app.";
+    $("#erreur-connexion").hidden = false;
+    return;
+  }
+  etat.moi = { prenom: m.prenom, email };
+  $("#prenom").textContent = m.prenom;
+  $("#email-connecte").textContent = email;
+  montrer("app");
+  await chargerReferentiels();
+  brancherTempsReel();
+  aller((location.hash || "#avis").slice(1).split("&")[0] || "avis");
+  toutRafraichir();
+  majNotifs();
+}
+
+// ---------- Navigation ----------
+const VUES = ["avis", "insta", "activite", "reglages"];
+function aller(vue) {
+  if (!VUES.includes(vue)) vue = "avis";
+  etat.vue = vue;
+  for (const v of $$(".vue")) v.hidden = v.dataset.vue !== vue;
+  for (const b of $$("#barre button")) b.classList.toggle("actif", b.dataset.aller === vue);
+  history.replaceState(null, "", "#" + vue);
+  window.scrollTo({ top: 0 });
+  if (vue === "activite") {
+    etat.derniereVueActivite = Date.now();
+    localStorage.setItem("meute:vu-activite", String(etat.derniereVueActivite));
+    $("#badge-activite").hidden = true;
+    chargerActivite();
+  }
+  if (vue === "reglages") majNotifs();
+}
+for (const b of $$("#barre button")) b.onclick = () => aller(b.dataset.aller);
+
+for (const groupe of $$(".segments")) {
+  for (const b of $$("button", groupe)) {
+    b.onclick = () => {
+      $$("button", groupe).forEach((x) => x.classList.toggle("actif", x === b));
+      const vue = groupe.closest(".vue");
+      for (const s of $$(".seg", vue)) s.hidden = s.dataset.segContenu !== b.dataset.seg;
+      if (b.dataset.seg === "historique") chargerHistorique(true);
+      if (b.dataset.seg === "stats") chargerStats();
+    };
+  }
+}
+
+// ---------- Feuille de détail ----------
+function ouvrirFeuille(html) {
+  $("#feuille-contenu").innerHTML = html;
+  $("#feuille").hidden = false;
+  document.body.style.overflow = "hidden";
+  $(".feuille-corps").scrollTop = 0;
+  return $("#feuille-contenu");
+}
+function fermerFeuille() {
+  $("#feuille").hidden = true;
+  document.body.style.overflow = "";
+  etat.feuille = null;
+}
+for (const el of $$("[data-fermer]")) el.onclick = fermerFeuille;
+
+// ---------- Données de base ----------
+async function chargerReferentiels() {
+  const [{ data: comptes }, { data: lieux }] = await Promise.all([
+    sb.from("insta_comptes").select("slug,nom,ig_username,actif").eq("actif", true).order("slug"),
+    sb.from("insta_lieux").select("compte_slug,ville"),
+  ]);
+  etat.comptes = comptes ?? [];
+  etat.lieux = lieux ?? [];
+  etat.compteChoisi ??= (etat.comptes.find((c) => c.slug === "chien-fou") ?? etat.comptes[0])?.slug ?? null;
+  etat.compteStats ??= (etat.comptes.find((c) => c.slug === "chien-fou" && c.ig_username) ?? etat.comptes.find((c) => c.ig_username) ?? etat.comptes[0])?.slug ?? null;
+  dessinerPucesComptes();
+}
+
+const PASTILLE = { "chien-fou": "⚫", "chien-jaune": "🟡", "chat-vert": "🟢", barback: "🔴" };
+const nomCourt = (slug) => (etat.comptes.find((c) => c.slug === slug)?.nom ?? slug ?? "").replace(/^Le /, "");
+
+function dessinerPucesComptes() {
+  const rendu = (sel, cle, apres) => {
+    const zone = $(sel);
+    zone.innerHTML = etat.comptes.map((c) =>
+      `<button class="puce${etat[cle] === c.slug ? " actif" : ""}" data-slug="${esc(c.slug)}">${PASTILLE[c.slug] ?? "•"} ${esc(c.nom.replace(/^Le /, ""))}</button>`
+    ).join("");
+    for (const b of $$("button", zone)) {
+      b.onclick = () => {
+        etat[cle] = b.dataset.slug;
+        $$("button", zone).forEach((x) => x.classList.toggle("actif", x === b));
+        apres?.();
+      };
+    }
+  };
+  rendu("#choix-compte", "compteChoisi", () => outilActif && ouvrirOutil(outilActif));
+  rendu("#choix-compte-stats", "compteStats", () => afficherRecap());
+}
+
+function toutRafraichir() {
+  chargerAvis();
+  chargerCommentaires();
+  chargerRappels();
+  chargerActivite(true);
+}
+
+// ---------- Temps réel ----------
+let canal = null;
+function brancherTempsReel() {
+  if (canal) sb.removeChannel(canal);
+  const plus_tard = {};
+  const bientot = (cle, fn) => {
+    clearTimeout(plus_tard[cle]);
+    plus_tard[cle] = setTimeout(fn, 250);
+  };
+  canal = sb.channel("meute")
+    .on("postgres_changes", { event: "*", schema: "public", table: "avis_negatifs" }, (p) => {
+      bientot("avis", chargerAvis);
+      if ($('[data-seg="historique"].actif')) bientot("histo", () => chargerHistorique(true));
+      // L'avis ouvert vient d'être traité par quelqu'un d'autre
+      const n = p.new;
+      if (etat.feuille?.type === "avis" && n?.review_id === etat.feuille.id && n.status !== "pending" && n.status !== "en_cours" && !etat.feuille.parMoi) {
+        fermerFeuille();
+        toast(n.traite_par ? `${n.traite_par} vient de s'en occuper ✅` : "Cet avis vient d'être traité ✅");
+      }
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "app_avis_auto" }, () => {
+      if ($('[data-seg="historique"].actif')) bientot("histo", () => chargerHistorique(true));
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "insta_commentaires" }, (p) => {
+      bientot("com", chargerCommentaires);
+      const n = p.new;
+      if (etat.feuille?.type === "com" && n?.comment_id === etat.feuille.id && n.statut !== "alerte" && !etat.feuille.parMoi) {
+        fermerFeuille();
+        toast("Ce commentaire vient d'être traité ✅");
+      }
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "insta_rappels" }, () => bientot("rappels", chargerRappels))
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "app_fil" }, () => bientot("fil", () => chargerActivite(etat.vue !== "activite")))
+    .subscribe((statut) => {
+      $("#sync").className = "pastille-sync " + (statut === "SUBSCRIBED" ? "ok" : statut === "CHANNEL_ERROR" || statut === "TIMED_OUT" ? "ko" : "");
+    });
+}
+
+// Retour dans l'app : on remet tout à jour (iOS coupe la connexion en arrière-plan)
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && etat.session) {
+    toutRafraichir();
+    if (canal?.state !== "joined") brancherTempsReel();
+  }
+});
+
+function majBadges() {
+  const nbAvis = etat.avis.length;
+  const nbCom = etat.commentaires.length;
+  $("#cpt-avis").textContent = nbAvis || "";
+  $("#cpt-com").textContent = nbCom || "";
+  $("#badge-avis").textContent = nbAvis;
+  $("#badge-avis").hidden = !nbAvis;
+  $("#badge-insta").textContent = nbCom;
+  $("#badge-insta").hidden = !nbCom;
+  const total = nbAvis + nbCom;
+  if (navigator.setAppBadge) (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => {});
+}
+
+// =====================================================================
+// AVIS
+// =====================================================================
+async function chargerAvis() {
+  const { data, error } = await sb.from("avis_negatifs").select("*").in("status", ["pending", "en_cours"]).order("created", { ascending: false });
+  if (error) return;
+  etat.avis = data ?? [];
+  majBadges();
+  const zone = $("#liste-avis");
+  if (!etat.avis.length) {
+    zone.innerHTML = vide("Aucun avis à traiter. Tout est à jour 👌");
+    return;
+  }
+  zone.innerHTML = etat.avis.map((a) => `
+    <button class="carte" data-avis="${esc(a.review_id)}">
+      <div class="avis-tete"><span class="resto">${esc(a.restaurant)}${a.origine !== "negatif" ? `<span class="etiquette">à vérifier</span>` : ""}${a.status === "en_cours" ? `<span class="etiquette chaude">en cours</span>` : ""}</span><span class="etoiles">${etoiles(a.stars)}</span></div>
+      <div class="meta">${esc(a.author ?? "")} · ${dateCourte(a.created)}</div>
+      <p class="resume">${esc(a.summary ?? (a.comment ? a.comment.slice(0, 90) : "Note sans commentaire"))}</p>
+    </button>`).join("");
+  for (const b of $$("[data-avis]", zone)) b.onclick = () => ouvrirAvis(b.dataset.avis);
+}
+
+async function ouvrirAvis(id) {
+  let a = etat.avis.find((x) => x.review_id === id);
+  if (!a) return;
+  etat.feuille = { type: "avis", id };
+  const original = a.comment || "";
+  const traduit = a.avis_fr && a.avis_fr !== "-" ? a.avis_fr : "";
+  const c = ouvrirFeuille(`
+    <h2>${esc(a.restaurant)}</h2>
+    <div class="meta"><span class="etoiles">${etoiles(a.stars)}</span> · ${esc(a.author ?? "")} · ${dateCourte(a.created)}</div>
+    <div class="titre-section">L'avis</div>
+    <div class="bloc-texte" id="txt-avis">${esc(traduit || original || "(note sans commentaire)")}</div>
+    ${traduit ? `<button class="lien" id="voir-original" style="margin:-4px 0 0">Voir l'avis original</button>` : ""}
+    <div class="titre-section">Réponse</div>
+    <div id="zone-reponse">${a.draft ? "" : attente("Je prépare une proposition…")}</div>
+    <textarea id="reponse" rows="5" ${a.draft ? "" : "hidden"}>${esc(a.draft ?? "")}</textarea>
+    <p class="trad" id="trad"></p>
+    <div class="actions">
+      <button class="bouton plein-large" id="publier">Publier sur Google</button>
+      <div class="rangee">
+        <button class="bouton discret" id="autre">🔄 Autre version</button>
+        <button class="bouton discret" id="reformuler">✍️ Reformuler</button>
+      </div>
+      <div class="rangee">
+        <button class="bouton discret" id="ignorer">Ne pas répondre</button>
+        ${a.reply_url ? `<a class="bouton discret" href="${esc(a.reply_url)}" target="_blank" rel="noopener">Ouvrir sur Google</a>` : ""}
+      </div>
+    </div>`);
+  const ta = $("#reponse", c);
+  const majTrad = (fr) => ($("#trad", c).textContent = fr && fr !== "-" ? `🇫🇷 ${fr}` : "");
+  majTrad(a.draft_fr);
+  ta.oninput = () => majTrad("");
+  if (traduit) {
+    let orig = false;
+    $("#voir-original", c).onclick = (e) => {
+      orig = !orig;
+      $("#txt-avis", c).textContent = orig ? original : traduit;
+      e.target.textContent = orig ? "Voir la traduction" : "Voir l'avis original";
+    };
+  }
+  const proposer = async (nouvelle) => {
+    try {
+      const r = await avisApi("brouillon", { review_id: id, nouvelle });
+      ta.value = r.draft ?? "";
+      ta.hidden = false;
+      $("#zone-reponse", c).innerHTML = "";
+      majTrad(r.draft_fr);
+      if (r.avis_fr && r.avis_fr !== "-" && !traduit) $("#txt-avis", c).textContent = r.avis_fr;
+    } catch (e) {
+      $("#zone-reponse", c).innerHTML = `<p class="erreur">${esc(e.message)}</p>`;
+      ta.hidden = false;
+    }
+  };
+  if (!a.draft) proposer(false);
+  $("#autre", c).onclick = (e) => occupe(e.currentTarget, () => proposer(true));
+  $("#reformuler", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    if (!ta.value.trim()) return toast("Écris ta réponse dans la case, je la reformule.", true);
+    try {
+      const r = await avisApi("reformuler", { review_id: id, texte: ta.value });
+      ta.value = r.draft;
+      majTrad(r.draft_fr);
+    } catch (x) {
+      toast(x.message, true);
+    }
+  });
+  $("#publier", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    if (!ta.value.trim()) return toast("La réponse est vide.", true);
+    etat.feuille.parMoi = true;
+    try {
+      await avisApi("publier", { review_id: id, texte: ta.value });
+      fermerFeuille();
+      toast("Réponse envoyée ✅ Elle sera sur Google d'ici quelques minutes.");
+    } catch (x) {
+      etat.feuille && (etat.feuille.parMoi = false);
+      toast(x.message, true);
+    }
+  });
+  $("#ignorer", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    if (!confirm("On ne répond pas à cet avis ?")) return;
+    etat.feuille.parMoi = true;
+    try {
+      await avisApi("ignorer", { review_id: id });
+      fermerFeuille();
+      toast("Ok, l'avis sort de la liste.");
+    } catch (x) {
+      toast(x.message, true);
+    }
+  });
+}
+
+// ---------- Historique ----------
+const PAGE = 40;
+for (const b of $$("#filtre-type .puce")) {
+  b.onclick = () => {
+    $$("#filtre-type .puce").forEach((x) => x.classList.toggle("actif", x === b));
+    etat.histo.type = b.dataset.v;
+    chargerHistorique(true);
+  };
+}
+$("#filtre-resto").onchange = (e) => {
+  etat.histo.resto = e.target.value;
+  chargerHistorique(true);
+};
+$("#plus-historique").onclick = () => chargerHistorique(false);
+
+let restosConnus = false;
+async function remplirRestos() {
+  if (restosConnus) return;
+  const [{ data: a }, { data: b }] = await Promise.all([
+    sb.from("app_avis_auto").select("restaurant").limit(1000),
+    sb.from("avis_negatifs").select("restaurant").limit(1000),
+  ]);
+  const noms = [...new Set([...(a ?? []), ...(b ?? [])].map((x) => x.restaurant).filter(Boolean))].sort();
+  $("#filtre-resto").innerHTML = `<option value="">Tous les restos</option>` + noms.map((r) => `<option>${esc(r)}</option>`).join("");
+  restosConnus = true;
+}
+
+let histoItems = [];
+async function chargerHistorique(reset) {
+  remplirRestos();
+  if (reset) {
+    etat.histo.page = 0;
+    histoItems = [];
+    $("#liste-historique").innerHTML = attente("Chargement…");
+  }
+  const { type, resto, page } = etat.histo;
+  const de = page * PAGE, a = de + PAGE - 1;
+  const req = [];
+  if (type !== "main") {
+    let q = sb.from("app_avis_auto").select("*").order("publie_le", { ascending: false }).range(de, a);
+    if (resto) q = q.eq("restaurant", resto);
+    req.push(q.then(({ data }) => (data ?? []).map((x) => ({ ...x, quand: x.publie_le, genre: "auto" }))));
+  }
+  if (type !== "auto") {
+    let q = sb.from("avis_negatifs").select("*").in("status", ["done", "skipped"]).order("traite_le", { ascending: false, nullsFirst: false }).order("updated_at", { ascending: false }).range(de, a);
+    if (resto) q = q.eq("restaurant", resto);
+    req.push(q.then(({ data }) => (data ?? []).map((x) => ({ ...x, quand: x.traite_le ?? x.updated_at, genre: "main" }))));
+  }
+  const lots = await Promise.all(req);
+  const nouveaux = lots.flat();
+  histoItems = [...histoItems, ...nouveaux].sort((x, y) => new Date(y.quand) - new Date(x.quand));
+  etat.histo.page++;
+  $("#plus-historique").hidden = !lots.some((l) => l.length === PAGE);
+  const zone = $("#liste-historique");
+  if (!histoItems.length) {
+    zone.innerHTML = vide("Rien pour l'instant. Les réponses apparaîtront ici.");
+    return;
+  }
+  zone.innerHTML = histoItems.map((h) => {
+    const rep = h.genre === "auto" ? h.reponse : (h.reponse_publiee ?? (h.status === "done" ? h.draft : null));
+    const qui = h.genre === "auto" ? "Réponse auto" : h.status === "skipped" ? `Pas de réponse${h.traite_par ? ` · ${h.traite_par}` : ""}` : `Répondu${h.traite_par ? ` par ${h.traite_par}` : ""}`;
+    return `<div class="carte">
+      <div class="avis-tete"><span class="resto">${esc(h.restaurant)}</span><span class="etoiles">${etoiles(h.stars)}</span></div>
+      <div class="meta">${esc(h.author ?? "")} · avis du ${dateCourte(h.created)}</div>
+      ${h.comment ? `<p class="repli" onclick="this.classList.toggle('ouvert')">${esc(h.comment)}</p>` : ""}
+      <div class="reponse"><span class="meta">${esc(qui)} · ${dateCourte(h.quand)}</span>${rep ? esc(rep) : "<i>—</i>"}</div>
+    </div>`;
+  }).join("");
+}
+
+// =====================================================================
+// INSTA
+// =====================================================================
+const COCHE = `<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const FORMATS = { REEL: "Réel", POST: "Post", STORY: "Story" };
+const jourParis = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+
+async function chargerRappels() {
+  const jour = jourParis();
+  const { data } = await sb.from("insta_rappels").select("*").eq("jour", jour).order("ordre");
+  const zone = $("#liste-rappels");
+  if (!data?.length) {
+    zone.innerHTML = vide("La liste du jour arrive vers 9 h 45, d'après le planning édito.");
+    return;
+  }
+  zone.innerHTML = data.map((l) => `
+    <div class="carte rappel${l.fait ? " fait" : ""}">
+      <button class="case${l.fait ? " coche" : ""}" data-ordre="${l.ordre}" aria-label="Cocher">${l.fait ? COCHE : ""}</button>
+      <div class="detail"><div class="resto">${PASTILLE[l.compte_slug] ?? "•"} ${esc(nomCourt(l.compte_slug))} · ${FORMATS[l.format] ?? esc(l.format)}</div>
+      <div class="meta">${l.fait ? esc(l.detail ?? (l.par ? `fait par ${l.par}` : "fait")) : "à faire"}</div></div>
+    </div>`).join("");
+  for (const b of $$(".case", zone)) {
+    b.onclick = async () => {
+      b.classList.toggle("coche");
+      b.innerHTML = b.classList.contains("coche") ? COCHE : "";
+      try {
+        await instaApi("rappel", { jour, ordre: Number(b.dataset.ordre) });
+      } catch (e) {
+        toast(e.message, true);
+        chargerRappels();
+      }
+    };
+  }
+}
+
+for (const b of $$("[data-planning]")) {
+  b.onclick = () => genererPlanning(Number(b.dataset.planning), false, b);
+}
+async function genererPlanning(offset, inverser, bouton) {
+  const zone = $("#resultat-planning");
+  zone.hidden = false;
+  zone.innerHTML = attente("Je prépare une idée par créneau… (jusqu'à 1 min)");
+  const lancer = async () => {
+    try {
+      const r = await instaApi("planning", { offset, inverser });
+      zone.innerHTML = htmlSur(r.html) + `<div class="rangee" style="margin-top:12px"><button class="bouton discret petit" id="pl-autre">🔄 Autres idées</button><button class="bouton discret petit" id="pl-inv">🔁 Inverser réels/posts du Chien Fou</button></div>`;
+      $("#pl-autre").onclick = () => genererPlanning(offset, false);
+      $("#pl-inv").onclick = () => genererPlanning(offset, true);
+    } catch (e) {
+      zone.innerHTML = `<p class="erreur">${esc(e.message)}</p>`;
+    }
+  };
+  if (bouton) await occupe(bouton, lancer);
+  else await lancer();
+}
+
+// ---------- Commentaires ----------
+async function chargerCommentaires() {
+  const { data } = await sb.from("insta_commentaires").select("*").eq("statut", "alerte").order("commented_at", { ascending: false });
+  etat.commentaires = data ?? [];
+  majBadges();
+  const zone = $("#liste-com");
+  if (!etat.commentaires.length) {
+    zone.innerHTML = vide("Aucun commentaire sans réponse 👌");
+    return;
+  }
+  zone.innerHTML = etat.commentaires.map((c) => `
+    <button class="carte" data-com="${esc(c.comment_id)}">
+      <div class="avis-tete"><span class="resto">${PASTILLE[c.compte_slug] ?? "•"} ${esc(nomCourt(c.compte_slug))}</span><span class="meta">${dateCourte(c.commented_at)}</span></div>
+      <div class="meta">@${esc(c.username ?? "?")}</div>
+      <p class="resume">« ${esc(c.texte ?? "")} »</p>
+    </button>`).join("");
+  for (const b of $$("[data-com]", zone)) b.onclick = () => ouvrirCommentaire(b.dataset.com);
+}
+
+$("#scan-com").onclick = (e) => occupe(e.currentTarget, async () => {
+  try {
+    await instaApi("commentaires_scan", {});
+    toast("C'est lancé : les nouveaux commentaires arrivent d'ici une minute.");
+  } catch (x) {
+    toast(x.message, true);
+  }
+});
+
+function ouvrirCommentaire(id) {
+  const cm = etat.commentaires.find((x) => x.comment_id === id);
+  if (!cm) return;
+  etat.feuille = { type: "com", id };
+  const c = ouvrirFeuille(`
+    <h2>${esc(nomCourt(cm.compte_slug))}</h2>
+    <div class="meta">@${esc(cm.username ?? "?")} · ${dateCourte(cm.commented_at)} · <a href="${esc(cm.permalink ?? "#")}" target="_blank" rel="noopener">voir la publication</a></div>
+    <div class="bloc-texte">${esc(cm.texte ?? "")}</div>
+    <div class="titre-section">Réponse</div>
+    <div id="zone-rep">${attente("J'écris une proposition…")}</div>
+    <textarea id="rep" rows="3" hidden></textarea>
+    <div class="actions">
+      <button class="bouton plein-large" id="publier">Publier sur Insta</button>
+      <div class="rangee">
+        <button class="bouton discret" id="autre">🔄 Autre version</button>
+        <button class="bouton discret" id="ignorer">🙈 Ignorer</button>
+      </div>
+    </div>`);
+  const ta = $("#rep", c);
+  const proposer = async (precedent) => {
+    try {
+      const r = await instaApi("reponse_proposer", { comment_id: id, precedent });
+      ta.value = r.texte;
+      ta.hidden = false;
+      $("#zone-rep", c).innerHTML = "";
+    } catch (e) {
+      $("#zone-rep", c).innerHTML = `<p class="erreur">${esc(e.message)}</p>`;
+      ta.hidden = false;
+    }
+  };
+  proposer();
+  $("#autre", c).onclick = (e) => occupe(e.currentTarget, () => proposer(ta.value || undefined));
+  $("#publier", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    etat.feuille.parMoi = true;
+    try {
+      await instaApi("reponse_publier", { comment_id: id, texte: ta.value });
+      fermerFeuille();
+      toast("Réponse publiée sur Insta ✅");
+    } catch (x) {
+      etat.feuille && (etat.feuille.parMoi = false);
+      toast(x.message, true);
+    }
+  });
+  $("#ignorer", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    etat.feuille.parMoi = true;
+    await instaApi("commentaire_ignorer", { comment_id: id }).catch((x) => toast(x.message, true));
+    fermerFeuille();
+  });
+}
+
+// ---------- Créer (légende, idées) ----------
+let outilActif = null;
+for (const b of $$("[data-outil]")) {
+  b.onclick = () => {
+    $$("[data-outil]").forEach((x) => x.classList.toggle("actif", x === b));
+    ouvrirOutil(b.dataset.outil);
+  };
+}
+
+function ouvrirOutil(outil) {
+  outilActif = outil;
+  const zone = $("#zone-outil");
+  const c = etat.comptes.find((x) => x.slug === etat.compteChoisi);
+  if (!c) return (zone.innerHTML = vide("Choisis d'abord un compte."));
+  if (outil === "legende") return outilLegende(zone, c);
+  const titres = { reel: "🎬 Réels qui marchent", post: "🖼 Posts qui marchent", story: "📱 Idées de stories" };
+  zone.innerHTML = `<div class="carte">
+    <h3 class="titre-carte">${titres[outil]} · ${esc(c.nom)}</h3>
+    ${outil === "story" ? `<input id="theme" placeholder="Thème (facultatif) : Noël, brunch, nouvelle carte…">` : `<p class="sous">Je vais voir ce qui a marché ce mois-ci chez des restos du même style.</p>`}
+    <div class="rangee" style="margin-top:10px"><button class="bouton" id="lancer">C'est parti</button></div>
+    <div class="resultat" id="res"></div></div>`;
+  $("#lancer").onclick = (e) => occupe(e.currentTarget, async () => {
+    const res = $("#res");
+    res.innerHTML = attente("Ça prend jusqu'à 1 min…");
+    try {
+      const r = await instaApi("idees", { type: outil, slug: c.slug, sujet: $("#theme")?.value ?? "" });
+      res.innerHTML = htmlSur(r.html);
+      e.currentTarget && ($("#lancer").textContent = "🔄 Autres idées");
+    } catch (x) {
+      res.innerHTML = `<p class="erreur">${esc(x.message)}</p>`;
+    }
+  });
+}
+
+/** Réduit une photo (1600 px max) et la renvoie en base64. */
+function lirePhoto(fichier) {
+  return new Promise((ok, ko) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(img.width * k);
+      cv.height = Math.round(img.height * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      ok({ mime: "image/jpeg", data: cv.toDataURL("image/jpeg", 0.85).split(",")[1] });
+      URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => ko(new Error("Photo illisible"));
+    img.src = URL.createObjectURL(fichier);
+  });
+}
+function lireFichier(fichier) {
+  return new Promise((ok, ko) => {
+    const r = new FileReader();
+    r.onload = () => ok({ mime: fichier.type || "video/mp4", data: String(r.result).split(",")[1] });
+    r.onerror = () => ko(new Error("Fichier illisible"));
+    r.readAsDataURL(fichier);
+  });
+}
+
+function outilLegende(zone, c) {
+  const villes = etat.lieux.filter((l) => l.compte_slug === c.slug && l.ville).map((l) => l.ville);
+  zone.innerHTML = `<div class="carte">
+    <h3 class="titre-carte">✍️ Légende · ${esc(c.nom)}</h3>
+    <label class="depot" id="depot"><span id="depot-txt">📸 Touche pour choisir une photo ou une vidéo</span>
+      <input type="file" id="fichier" accept="image/*,video/*"></label>
+    ${villes.length > 1 ? `<select id="ville">${villes.map((v) => `<option>${esc(v)}</option>`).join("")}</select>` : ""}
+    <input id="brief" placeholder="Ce que tu veux mettre en avant (facultatif)">
+    <div class="rangee" style="margin-top:10px"><button class="bouton" id="ecrire">Écrire la légende</button></div>
+    <div id="res-leg"></div></div>`;
+  let media = null;
+  $("#fichier").onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const video = f.type.startsWith("video/");
+    if (video && f.size > 12 * 1024 * 1024) {
+      toast("Vidéo trop lourde (12 Mo max) : envoie une photo de la vidéo à la place.", true);
+      e.target.value = "";
+      return;
+    }
+    const url = URL.createObjectURL(f);
+    $("#depot-txt").innerHTML = video ? `<video src="${url}" muted playsinline></video>${esc(f.name)}` : `<img src="${url}" alt="">Touche pour changer`;
+    try {
+      media = video ? await lireFichier(f) : await lirePhoto(f);
+    } catch (x) {
+      toast(x.message, true);
+    }
+  };
+  $("#ecrire").onclick = (e) => occupe(e.currentTarget, async () => {
+    const brief = $("#brief").value.trim();
+    if (!media && !brief) return toast("Ajoute une photo ou écris ce que tu veux mettre en avant.", true);
+    const res = $("#res-leg");
+    res.innerHTML = attente(media?.mime.startsWith("video/") ? "Je regarde la vidéo et j'écris… (jusqu'à 1 min)" : "J'écris la légende…");
+    try {
+      const r = await instaApi("legende", { slug: c.slug, ville: $("#ville")?.value ?? villes[0] ?? null, brief, media });
+      afficherLegende(res, r);
+    } catch (x) {
+      res.innerHTML = `<p class="erreur">${esc(x.message)}</p>`;
+    }
+  });
+}
+
+function afficherLegende(res, r) {
+  res.innerHTML = `
+    <div class="titre-section">Légende</div>
+    ${r.manque?.length ? `<p class="trad">⚠️ Il manque : ${esc(r.manque.join(" ; "))}</p>` : ""}
+    <textarea id="leg" rows="9">${esc(r.texte)}</textarea>
+    <div class="pile" style="margin-top:8px">
+      <button class="bouton plein-large" id="copier">📋 Copier</button>
+      <div class="rangee"><input id="consigne" placeholder="Retouche : plus court, plus drôle…"><button class="bouton discret" id="retoucher">🔄</button></div>
+    </div>`;
+  $("#copier").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($("#leg").value);
+      toast("Copiée ✅ Colle-la dans Insta.");
+      instaApi("legende_valider", { id: r.id, texte: $("#leg").value }).catch(() => {});
+    } catch {
+      $("#leg").select();
+      toast("Sélectionnée : copie-la à la main.", true);
+    }
+  };
+  $("#retoucher").onclick = (e) => occupe(e.currentTarget, async () => {
+    try {
+      const n = await instaApi("legende_retouche", { id: r.id, texte: $("#leg").value, consigne: $("#consigne").value.trim() });
+      afficherLegende(res, n);
+    } catch (x) {
+      toast(x.message, true);
+    }
+  });
+}
+
+// ---------- Stats ----------
+const COULEURS = { "chien-fou": "#141414", "chien-jaune": "#b08a3e", "chat-vert": "#3f6b45", barback: "#a33a2c" };
+async function chargerStats() {
+  dessinerAbonnes();
+  afficherRecap();
+  chargerTop();
+}
+
+async function dessinerAbonnes() {
+  const depuis = new Date(Date.now() - 90 * 86400e3).toISOString().slice(0, 10);
+  const { data } = await sb.from("insta_suivi").select("*").gte("jour", depuis).order("jour");
+  const zone = $("#graphe-abonnes");
+  const series = {};
+  for (const r of data ?? []) if (r.followers != null) (series[r.compte_slug] ??= []).push({ t: new Date(r.jour).getTime(), v: r.followers });
+  const slugs = Object.keys(series);
+  if (!slugs.length) return (zone.innerHTML = `<p class="sous">Les relevés d'abonnés arrivent avec les stats de chaque semaine.</p>`);
+  // Une courbe par compte, chacune sur son échelle : on montre l'évolution (en %), pas le niveau
+  const W = 360, H = 190, M = { g: 46, d: 8, h: 10, b: 22 };
+  const ts = slugs.flatMap((s) => series[s].map((p) => p.t));
+  const t0 = Math.min(...ts), t1 = Math.max(...ts) || t0 + 1;
+  const evol = (s) => series[s].map((p) => ({ t: p.t, v: (p.v / series[s][0].v - 1) * 100 }));
+  const vs = slugs.flatMap((s) => evol(s).map((p) => p.v));
+  let v0 = Math.min(0, ...vs), v1 = Math.max(0.5, ...vs);
+  const pad = (v1 - v0) * 0.12;
+  v0 -= pad;
+  v1 += pad;
+  const x = (t) => M.g + ((t - t0) / Math.max(1, t1 - t0)) * (W - M.g - M.d);
+  const y = (v) => M.h + (1 - (v - v0) / (v1 - v0)) * (H - M.h - M.b);
+  const grad = [v0 + pad, 0, v1 - pad].map((v) => `<line x1="${M.g}" x2="${W - M.d}" y1="${y(v)}" y2="${y(v)}" stroke="#d8ccb8" stroke-width="1" ${v === 0 ? "" : 'stroke-dasharray="3 4"'}/><text x="${M.g - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6b6357">${v > 0 ? "+" : ""}${v.toFixed(1).replace(".", ",")} %</text>`).join("");
+  const courbes = slugs.map((s) => {
+    const pts = evol(s);
+    const d = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+    const der = pts[pts.length - 1];
+    return `<path d="${d}" fill="none" stroke="${COULEURS[s] ?? "#6b6357"}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(der.t)}" cy="${y(der.v)}" r="3.5" fill="${COULEURS[s] ?? "#6b6357"}"/>`;
+  }).join("");
+  const dates = `<text x="${M.g}" y="${H - 6}" font-size="11" fill="#6b6357">${dateCourte(new Date(t0).toISOString())}</text><text x="${W - M.d}" y="${H - 6}" font-size="11" fill="#6b6357" text-anchor="end">${dateCourte(new Date(t1).toISOString())}</text>`;
+  zone.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Évolution des abonnés">${grad}${courbes}${dates}</svg>
+    <div class="legende-graphe">${slugs.map((s) => {
+      const p = series[s];
+      const der = p[p.length - 1].v, diff = der - p[0].v;
+      return `<span style="--c:${COULEURS[s] ?? "#6b6357"}">${esc(nomCourt(s))} · <b>${n(der)}</b> (${diff >= 0 ? "+" : "−"}${n(Math.abs(diff))})</span>`;
+    }).join("")}</div>`;
+}
+
+async function afficherRecap() {
+  const slug = etat.compteStats;
+  const zone = $("#zone-stats");
+  if (!slug) return (zone.innerHTML = "");
+  const c = etat.comptes.find((x) => x.slug === slug);
+  const { data } = await sb.from("app_fil").select("*").eq("type", "stats").eq("cle", slug).order("created_at", { ascending: false }).limit(1);
+  const r = data?.[0];
+  zone.innerHTML = `<div class="carte">
+    <div class="avis-tete"><h3 class="titre-carte">${esc(c?.nom ?? slug)}</h3><button class="bouton discret petit" id="maj-stats">🔄 Actualiser</button></div>
+    ${r ? `<p class="meta">Analyse du ${new Date(r.created_at).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</p><div class="resultat">${htmlSur(r.corps)}</div>`
+      : `<p class="sous">${c?.ig_username ? "Pas encore d'analyse ici : appuie sur Actualiser (environ 1 min)." : "Ce compte n'est pas encore connecté à Instagram."}</p>`}
+  </div>`;
+  $("#maj-stats").onclick = (e) => occupe(e.currentTarget, async () => {
+    const res = $(".resultat", zone) ?? zone.firstElementChild;
+    res.insertAdjacentHTML("beforeend", attente("Je récupère les stats et je regarde les publis… (jusqu'à 2 min)"));
+    try {
+      await instaApi("stats", { slug, jours: 7 });
+      afficherRecap();
+    } catch (x) {
+      toast(x.message, true);
+      afficherRecap();
+    }
+  });
+}
+
+async function chargerTop() {
+  const depuis = new Date(Date.now() - 30 * 86400e3).toISOString();
+  const { data } = await sb.from("insta_stats").select("*").gte("posted_at", depuis).order("snapshot_date", { ascending: false }).limit(400);
+  const parMedia = new Map();
+  for (const m of data ?? []) if (!parMedia.has(m.media_id)) parMedia.set(m.media_id, m);
+  const top = [...parMedia.values()].sort((a, b) => (b.views ?? b.reach ?? 0) - (a.views ?? a.reach ?? 0)).slice(0, 10);
+  const zone = $("#top-publis");
+  if (!top.length) return (zone.innerHTML = `<p class="sous">Les publis apparaissent ici après la première analyse de stats.</p>`);
+  zone.innerHTML = top.map((m) => `<a class="ligne-top" href="${esc(m.permalink)}" target="_blank" rel="noopener">
+    <span>${PASTILLE[m.compte_slug] ?? "•"} ${m.product_type === "REELS" ? "Réel" : m.media_type === "CAROUSEL_ALBUM" ? "Carrousel" : "Post"} · ${esc((m.caption ?? "").replace(/\s+/g, " ").slice(0, 46))}…</span>
+    <b>${n(m.views ?? m.reach)}</b>
+    <span class="chiffres">${dateCourte(m.posted_at)} · ❤️ ${n(m.likes)} · 🔁 ${n(m.shares)} · 🔖 ${n(m.saved)}</span><span class="chiffres">vues</span></a>`).join("");
+}
+
+// =====================================================================
+// ACTIVITÉ
+// =====================================================================
+const ICONES = { avis: "⚠️", verif: "🤔", auto: "✅", erreur: "❌", stats: "📊", planning: "📅", commentaire: "💬", rappel: "☀️", info: "🐾" };
+async function chargerActivite(silencieux = false) {
+  const { data } = await sb.from("app_fil").select("*").neq("type", "stats").order("created_at", { ascending: false }).limit(60);
+  const items = data ?? [];
+  const nouveaux = items.filter((f) => new Date(f.created_at).getTime() > etat.derniereVueActivite);
+  $("#badge-activite").hidden = etat.vue === "activite" || !nouveaux.length;
+  if (silencieux && etat.vue !== "activite") return;
+  const zone = $("#liste-activite");
+  if (!items.length) return (zone.innerHTML = vide("Ici s'affiche tout ce qui se passe : avis, réponses auto, commentaires, erreurs."));
+  zone.innerHTML = items.map((f) => `
+    <button class="carte evt" data-onglet="${esc(f.onglet)}">
+      <span class="evt-ico">${ICONES[f.type] ?? "🐾"}</span>
+      <span><span class="evt-titre">${esc(f.titre.replace(/^\p{Extended_Pictographic}️?\s*/u, ""))}</span>
+      <span class="meta"> · ${ilYa(f.created_at)}</span>
+      ${f.corps ? `<div class="evt-corps">${htmlSur(f.corps)}</div>` : ""}</span>
+    </button>`).join("");
+  for (const b of $$("[data-onglet]", zone)) b.onclick = (e) => {
+    if (e.target.closest("a")) return;
+    if (VUES.includes(b.dataset.onglet) && b.dataset.onglet !== "activite") aller(b.dataset.onglet);
+  };
+}
+
+// =====================================================================
+// RÉGLAGES · NOTIFICATIONS
+// =====================================================================
+function b64VersOctets(s) {
+  const p = s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4);
+  return Uint8Array.from(atob(p), (c) => c.charCodeAt(0));
+}
+
+async function majNotifs() {
+  const txt = $("#etat-notifs");
+  const btn = $("#activer-notifs");
+  const test = $("#tester-notifs");
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    txt.textContent = estIOS && !installee()
+      ? "Les notifications ne marchent que si l'app est ouverte depuis l'écran d'accueil."
+      : "Ce navigateur ne gère pas les notifications.";
+    btn.hidden = true;
+    return;
+  }
+  const reg = await navigator.serviceWorker.ready;
+  const abo = await reg.pushManager.getSubscription();
+  if (Notification.permission === "denied") {
+    txt.textContent = "Notifications bloquées. Va dans Réglages > Notifications > La Meute pour les autoriser.";
+    btn.hidden = true;
+    test.hidden = true;
+  } else if (abo && Notification.permission === "granted") {
+    txt.textContent = "✅ Activées sur cet appareil.";
+    btn.hidden = true;
+    test.hidden = false;
+    // On s'assure que l'abonnement est bien enregistré
+    enregistrerAbo(abo).catch(() => {});
+  } else {
+    txt.textContent = "Avis négatifs, commentaires, rappels du jour, erreurs : reçois une alerte dès qu'il se passe quelque chose.";
+    btn.hidden = false;
+    test.hidden = true;
+  }
+}
+
+async function enregistrerAbo(abo) {
+  const j = abo.toJSON();
+  const { error } = await sb.from("app_push_abos").upsert({
+    endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200), user_id: etat.session.user.id,
+  });
+  if (error) throw new Error(error.message);
+}
+
+$("#activer-notifs").onclick = (e) => occupe(e.currentTarget, async () => {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") throw new Error("Notifications refusées.");
+    const reg = await navigator.serviceWorker.ready;
+    const abo = (await reg.pushManager.getSubscription()) ??
+      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64VersOctets(VAPID) }));
+    await enregistrerAbo(abo);
+    await api("meute-app?job=test", {}, 30_000);
+    toast("Notifications activées ✅");
+  } catch (x) {
+    toast(x.message, true);
+  }
+  majNotifs();
+});
+
+$("#tester-notifs").onclick = (e) => occupe(e.currentTarget, async () => {
+  try {
+    const r = await api("meute-app?job=test", {}, 30_000);
+    toast(r.envoyes ? "Notif envoyée, elle arrive 📲" : "Aucun appareil abonné : réactive les notifications.", !r.envoyes);
+  } catch (x) {
+    toast(x.message, true);
+  }
+});
+
+$("#form-changer-mdp").onsubmit = async (e) => {
+  e.preventDefault();
+  const password = String(new FormData(e.target).get("password"));
+  const { error } = await sb.auth.updateUser({ password });
+  if (error) return toast(error.message, true);
+  e.target.reset();
+  toast("Mot de passe changé ✅");
+};
+
+$("#deconnexion").onclick = async () => {
+  if (!confirm("Se déconnecter ?")) return;
+  const reg = await navigator.serviceWorker?.ready.catch(() => null);
+  const abo = await reg?.pushManager?.getSubscription().catch(() => null);
+  if (abo) await sb.from("app_push_abos").delete().eq("endpoint", abo.endpoint);
+  await sb.auth.signOut();
+};
+
+demarrer();

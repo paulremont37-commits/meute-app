@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>La Meute</title>
+  <meta name="theme-color" content="#EFE7DA">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="La Meute">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icons/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600;6..96,700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!-- Écran d'installation (Safari, hors écran d'accueil) -->
+  <section id="ecran-installer" class="ecran plein" hidden>
+    <div class="installer">
+      <img src="icons/logo.png" alt="La Meute Gourmande" class="logo-grand">
+      <h1>Installe l'app sur ton écran d'accueil</h1>
+      <p class="sous">C'est comme ça qu'elle marche, notifications comprises. Ça prend 20 secondes.</p>
+      <ol class="etapes">
+        <li>
+          <span class="num">1</span>
+          <div>Touche le bouton <b>Partager</b>
+            <svg class="ico-ios" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 11H5v10h14V11h-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            en bas de Safari.<br><small>Tu ne le vois pas ? Touche d'abord <b>⋯</b> en bas à droite, puis <b>Partager</b>.</small></div>
+        </li>
+        <li>
+          <span class="num">2</span>
+          <div>Fais défiler et choisis <b>Sur l'écran d'accueil</b>
+            <svg class="ico-ios" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>.
+            <br><small>Pas dans la liste ? Touche <b>Plus</b> ou <b>Modifier les actions</b> tout en bas.</small></div>
+        </li>
+        <li>
+          <span class="num">3</span>
+          <div>Laisse <b>Ouvrir comme app web</b> activé s'il apparaît, puis touche <b>Ajouter</b> en haut à droite.</div>
+        </li>
+        <li>
+          <span class="num">4</span>
+          <div>Ferme Safari et ouvre <b>La Meute</b> depuis l'icône <img src="icons/apple-touch-icon.png" alt="" class="mini-icone"> sur ton écran d'accueil.</div>
+        </li>
+      </ol>
+      <button class="lien" id="continuer-safari">Continuer dans Safari quand même (sans notifications)</button>
+    </div>
+  </section>
+
+  <!-- Connexion -->
+  <section id="ecran-connexion" class="ecran plein" hidden>
+    <div class="connexion">
+      <img src="icons/logo.png" alt="La Meute Gourmande" class="logo-grand">
+      <div class="onglets-mini" role="tablist">
+        <button class="actif" data-mode="connexion">Connexion</button>
+        <button data-mode="inscription">Créer mon compte</button>
+      </div>
+      <form id="form-connexion" autocomplete="on">
+        <label>Email<input type="email" name="email" autocomplete="username" required inputmode="email"></label>
+        <label>Mot de passe<input type="password" name="password" autocomplete="current-password" required minlength="8"></label>
+        <p class="aide" id="aide-inscription" hidden>Seules les adresses de l'équipe peuvent créer un compte. Choisis un mot de passe de 8 caractères minimum.</p>
+        <button type="submit" class="bouton plein-large" id="btn-connexion">Se connecter</button>
+        <p class="erreur" id="erreur-connexion" hidden></p>
+      </form>
+      <button class="lien" id="mdp-oublie">Mot de passe oublié ?</button>
+    </div>
+  </section>
+
+  <!-- Nouveau mot de passe (lien reçu par mail) -->
+  <section id="ecran-nouveau-mdp" class="ecran plein" hidden>
+    <div class="connexion">
+      <img src="icons/logo.png" alt="La Meute Gourmande" class="logo-grand">
+      <h2>Nouveau mot de passe</h2>
+      <form id="form-nouveau-mdp">
+        <label>Nouveau mot de passe<input type="password" name="password" autocomplete="new-password" required minlength="8"></label>
+        <button type="submit" class="bouton plein-large">Enregistrer</button>
+        <p class="erreur" id="erreur-mdp" hidden></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Application -->
+  <div id="app" hidden>
+    <header class="entete">
+      <img src="icons/logo.png" alt="La Meute Gourmande" class="logo-entete">
+      <span class="pastille-sync" id="sync" title="Synchronisé"></span>
+    </header>
+
+    <main id="vues">
+      <!-- AVIS -->
+      <section class="vue" id="vue-avis" data-vue="avis">
+        <div class="segments" data-groupe="avis">
+          <button class="actif" data-seg="atraiter">À traiter <span class="compteur" id="cpt-avis"></span></button>
+          <button data-seg="historique">Historique</button>
+        </div>
+        <div class="seg" data-seg-contenu="atraiter"><div id="liste-avis" class="liste"></div></div>
+        <div class="seg" data-seg-contenu="historique" hidden>
+          <div class="filtres">
+            <div class="puces" id="filtre-type">
+              <button class="puce actif" data-v="tous">Tous</button>
+              <button class="puce" data-v="auto">Réponses auto</button>
+              <button class="puce" data-v="main">À la main</button>
+            </div>
+            <select id="filtre-resto"><option value="">Tous les restos</option></select>
+          </div>
+          <div id="liste-historique" class="liste"></div>
+          <button class="bouton discret plein-large" id="plus-historique" hidden>Voir plus</button>
+        </div>
+      </section>
+
+      <!-- INSTA -->
+      <section class="vue" id="vue-insta" data-vue="insta" hidden>
+        <div class="segments defilant" data-groupe="insta">
+          <button class="actif" data-seg="jour">Aujourd'hui</button>
+          <button data-seg="commentaires">Commentaires <span class="compteur" id="cpt-com"></span></button>
+          <button data-seg="creer">Créer</button>
+          <button data-seg="stats">Stats</button>
+        </div>
+
+        <div class="seg" data-seg-contenu="jour">
+          <h3 class="titre-bloc">À poster aujourd'hui</h3>
+          <div id="liste-rappels" class="liste"></div>
+          <h3 class="titre-bloc">Planning de la semaine</h3>
+          <div class="carte">
+            <p class="sous">Une idée par créneau du planning édito, pour tous les comptes.</p>
+            <div class="rangee">
+              <button class="bouton" data-planning="0">Cette semaine</button>
+              <button class="bouton discret" data-planning="1">Semaine prochaine</button>
+            </div>
+            <div id="resultat-planning" class="resultat" hidden></div>
+          </div>
+        </div>
+
+        <div class="seg" data-seg-contenu="commentaires" hidden>
+          <div class="rangee fin"><button class="bouton discret petit" id="scan-com">Vérifier sur Insta</button></div>
+          <div id="liste-com" class="liste"></div>
+        </div>
+
+        <div class="seg" data-seg-contenu="creer" hidden>
+          <h3 class="titre-bloc">Pour quel compte ?</h3>
+          <div class="puces" id="choix-compte"></div>
+          <div class="outils">
+            <button class="outil" data-outil="legende"><span>✍️</span>Légende<small>photo ou vidéo</small></button>
+            <button class="outil" data-outil="reel"><span>🎬</span>Réels qui marchent<small>chez les restos du même style</small></button>
+            <button class="outil" data-outil="post"><span>🖼</span>Posts qui marchent<small>chez les restos du même style</small></button>
+            <button class="outil" data-outil="story"><span>📱</span>Stories<small>une séquence à filmer</small></button>
+          </div>
+          <div id="zone-outil"></div>
+        </div>
+
+        <div class="seg" data-seg-contenu="stats" hidden>
+          <div class="carte">
+            <h3 class="titre-carte">Abonnés</h3>
+            <div id="graphe-abonnes" class="graphe"></div>
+          </div>
+          <div class="puces" id="choix-compte-stats"></div>
+          <div id="zone-stats"></div>
+          <div class="carte">
+            <h3 class="titre-carte">Top publications · 30 jours</h3>
+            <div id="top-publis" class="liste compacte"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACTIVITÉ -->
+      <section class="vue" id="vue-activite" data-vue="activite" hidden>
+        <div id="liste-activite" class="liste"></div>
+      </section>
+
+      <!-- RÉGLAGES -->
+      <section class="vue" id="vue-reglages" data-vue="reglages" hidden>
+        <div class="carte">
+          <h3 class="titre-carte">Salut <span id="prenom"></span> 🐾</h3>
+          <p class="sous" id="email-connecte"></p>
+        </div>
+        <div class="carte">
+          <h3 class="titre-carte">Notifications</h3>
+          <p class="sous" id="etat-notifs"></p>
+          <div class="rangee">
+            <button class="bouton" id="activer-notifs">Activer les notifications</button>
+            <button class="bouton discret" id="tester-notifs" hidden>Envoyer un test</button>
+          </div>
+        </div>
+        <div class="carte">
+          <h3 class="titre-carte">Mot de passe</h3>
+          <form id="form-changer-mdp" class="rangee">
+            <input type="password" name="password" placeholder="Nouveau mot de passe" minlength="8" required autocomplete="new-password">
+            <button class="bouton discret" type="submit">Changer</button>
+          </form>
+        </div>
+        <button class="bouton discret plein-large" id="deconnexion">Se déconnecter</button>
+        <p class="version">La Meute · v1</p>
+      </section>
+    </main>
+
+    <nav class="barre" id="barre">
+      <button data-aller="avis" class="actif"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Avis<span class="badge" id="badge-avis" hidden></span></button>
+      <button data-aller="insta"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17.2" cy="6.8" r="1.1" fill="currentColor"/></svg>Insta<span class="badge" id="badge-insta" hidden></span></button>
+      <button data-aller="activite"><svg viewBox="0 0 24 24"><path d="M6 10a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6H4c.5-.5 2-2 2-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 19.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Activité<span class="badge point" id="badge-activite" hidden></span></button>
+      <button data-aller="reglages"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4.5 20c1.2-3.6 4-5.3 7.5-5.3s6.3 1.7 7.5 5.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Moi</button>
+    </nav>
+  </div>
+
+  <!-- Feuille de détail (avis, commentaire…) -->
+  <div id="feuille" class="feuille" hidden>
+    <div class="feuille-fond" data-fermer></div>
+    <div class="feuille-corps" role="dialog" aria-modal="true">
+      <div class="feuille-poignee"></div>
+      <button class="feuille-fermer" data-fermer aria-label="Fermer">✕</button>
+      <div id="feuille-contenu"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

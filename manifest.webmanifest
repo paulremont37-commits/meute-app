@@ -1,0 +1,16 @@
+{
+  "name": "La Meute",
+  "short_name": "La Meute",
+  "description": "Avis Google et Instagram des restos de La Meute Gourmande",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#EFE7DA",
+  "theme_color": "#EFE7DA",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
