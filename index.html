@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600;6..96,700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="app.css?v=5">
+  <link rel="stylesheet" href="app.css?v=6">
 </head>
 <body>
   <!-- Écran d'installation (Safari, hors écran d'accueil) -->
@@ -132,16 +132,47 @@
         </div>
 
         <div class="seg" data-seg-contenu="creer" hidden>
-          <h3 class="titre-bloc">Pour quel compte ?</h3>
-          <div class="puces" id="choix-compte"></div>
-          <div class="outils">
-            <button class="outil" data-outil="legende"><span>✍️</span>Légende<small>photo ou vidéo</small></button>
-            <button class="outil" data-outil="reel"><span>🎬</span>Réels qui marchent<small>chez les restos du même style</small></button>
-            <button class="outil" data-outil="post"><span>🖼</span>Posts qui marchent<small>chez les restos du même style</small></button>
-            <button class="outil" data-outil="story"><span>📱</span>Stories<small>une séquence à filmer</small></button>
-            <button class="outil" data-outil="planning"><span>📅</span>Planning<small>une idée par créneau, tous les comptes</small></button>
+          <div id="creer-accueil" class="creer-accueil">
+            <button class="outil-vedette" data-outil="legende">
+              <span class="ov-icone">✍️</span>
+              <span class="ov-texte"><b>Écrire une légende</b><small>À partir d'une photo ou d'une vidéo</small></span>
+              <span class="ov-etat" data-etat="legende"></span>
+              <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+
+            <h3 class="titre-groupe">Trouver des idées</h3>
+            <div class="groupe">
+              <button class="ligne-outil" data-outil="reel">
+                <span class="lo-icone">🎬</span>
+                <span class="lo-texte"><b>Réels qui marchent</b><small>Ce qui cartonne chez les restos du même style</small></span>
+                <span class="ov-etat" data-etat="reel"></span>
+                <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="ligne-outil" data-outil="post">
+                <span class="lo-icone">🖼</span>
+                <span class="lo-texte"><b>Posts qui marchent</b><small>Photos et carrousels qui ont fait le plein</small></span>
+                <span class="ov-etat" data-etat="post"></span>
+                <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="ligne-outil" data-outil="story">
+                <span class="lo-icone">📱</span>
+                <span class="lo-texte"><b>Stories</b><small>Une séquence prête à filmer</small></span>
+                <span class="ov-etat" data-etat="story"></span>
+                <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+
+            <h3 class="titre-groupe">Organiser</h3>
+            <div class="groupe">
+              <button class="ligne-outil" data-outil="planning">
+                <span class="lo-icone">📅</span>
+                <span class="lo-texte"><b>Planning de la semaine</b><small>Une idée par créneau, tous les comptes</small></span>
+                <span class="ov-etat" data-etat="planning"></span>
+                <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
           </div>
-          <div id="zone-outil"></div>
+          <div id="page-outil" class="page-outil" hidden></div>
         </div>
 
         <div class="seg" data-seg-contenu="stats" hidden>
@@ -213,7 +244,7 @@
           </form>
         </div>
         <button class="bouton discret plein-large" id="deconnexion">Se déconnecter</button>
-        <p class="version">La Meute · v2.3</p>
+        <p class="version">La Meute · v2.4</p>
       </section>
     </main>
 
@@ -237,6 +268,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=6"></script>
 </body>
 </html>

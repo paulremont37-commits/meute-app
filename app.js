@@ -283,7 +283,13 @@ function aller(vue) {
     dessinerTypesNotifs();
   }
 }
-for (const b of $$("#barre button")) b.onclick = () => aller(b.dataset.aller);
+for (const b of $$("#barre button")) {
+  b.onclick = () => {
+    // Toucher « Insta » quand un outil de Créer est ouvert = retour à Créer
+    if (b.dataset.aller === "insta" && etat.vue === "insta" && outilActif) return fermerOutil();
+    aller(b.dataset.aller);
+  };
+}
 
 for (const groupe of $$(".segments")) {
   for (const b of $$("button", groupe)) {
@@ -342,7 +348,6 @@ function dessinerPucesComptes() {
       };
     }
   };
-  rendu("#choix-compte", "compteChoisi", () => outilActif && ouvrirOutil(outilActif));
   rendu("#choix-compte-stats", "compteStats", () => {
     afficherChiffres();
     afficherRecap();
@@ -652,23 +657,6 @@ async function chargerRappels() {
   }
 }
 
-async function genererPlanning(offset, inverser, bouton) {
-  const zone = $("#resultat-planning");
-  zone.innerHTML = attente("Je prépare une idée par créneau… (jusqu'à 1 min)");
-  const lancer = async () => {
-    try {
-      const r = await instaApi("planning", { offset, inverser });
-      zone.innerHTML = htmlSur(r.html) + `<div class="rangee" style="margin-top:12px"><button class="bouton discret petit" id="pl-autre">🔄 Autres idées</button><button class="bouton discret petit" id="pl-inv">🔁 Inverser réels/posts du Chien Fou</button></div>`;
-      $("#pl-autre").onclick = () => genererPlanning(offset, false);
-      $("#pl-inv").onclick = () => genererPlanning(offset, true);
-    } catch (e) {
-      zone.innerHTML = `<p class="erreur">${esc(e.message)}</p>`;
-    }
-  };
-  if (bouton) await occupe(bouton, lancer);
-  else await lancer();
-}
-
 // ---------- Commentaires ----------
 async function chargerCommentaires() {
   const { data } = await sb.from("insta_commentaires").select("*").eq("statut", "alerte").order("commented_at", { ascending: false });
@@ -756,51 +744,334 @@ function ouvrirCommentaire(id) {
   });
 }
 
-// ---------- Créer (légende, idées) ----------
+// ---------- Créer : chaque outil s'ouvre en page ----------
+const OUTILS = {
+  legende: { emoji: "✍️", titre: "Légende", sous: "Ajoute la photo ou la vidéo, j'écris la légende au ton du compte." },
+  reel: { emoji: "🎬", titre: "Réels qui marchent", sous: "Ce qui a cartonné ces 30 derniers jours chez des restos du même style, et comment le refaire chez nous." },
+  post: { emoji: "🖼", titre: "Posts qui marchent", sous: "Les photos et carrousels qui ont fait le plein ce mois-ci, et comment le refaire chez nous." },
+  story: { emoji: "📱", titre: "Stories", sous: "Une séquence de stories qui s'enchaînent, prête à filmer." },
+  planning: { emoji: "📅", titre: "Planning de la semaine", sous: "Une idée pour chaque créneau du planning édito, tous les comptes." },
+};
+const CHEVRON_G = `<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 let outilActif = null;
-for (const b of $$("[data-outil]")) {
-  b.onclick = () => {
-    $$("[data-outil]").forEach((x) => x.classList.toggle("actif", x === b));
-    ouvrirOutil(b.dataset.outil);
-  };
-}
+const resultats = {}; // "reel:chien-fou" → { promesse, fini, valeur, erreur, vu }
+
+for (const b of $$("[data-outil]")) b.onclick = () => ouvrirOutil(b.dataset.outil);
 
 function ouvrirOutil(outil) {
   outilActif = outil;
-  const zone = $("#zone-outil");
-  if (outil === "planning") {
-    zone.innerHTML = `<div class="carte">
-      <h3 class="titre-carte">📅 Planning de la semaine</h3>
-      <p class="sous">Une idée pour chaque créneau du planning édito, tous les comptes.</p>
-      <div class="rangee" style="margin-top:10px">
-        <button class="bouton" data-planning="0">Cette semaine</button>
-        <button class="bouton discret" data-planning="1">Semaine prochaine</button>
-      </div>
-      <div id="resultat-planning" class="resultat"></div></div>`;
-    for (const b of $$("[data-planning]", zone)) b.onclick = () => genererPlanning(Number(b.dataset.planning), false, b);
+  $("#vue-insta").classList.add("en-outil");
+  $("#creer-accueil").hidden = true;
+  const page = $("#page-outil");
+  page.hidden = false;
+  page.classList.remove("entre", "sort");
+  void page.offsetWidth;
+  page.classList.add("entre");
+  if (!history.state?.outil) history.pushState({ outil }, "", location.hash);
+  window.scrollTo({ top: 0 });
+  rendreOutil();
+}
+
+function fermerOutil(depuisHistorique = false) {
+  if (!outilActif) return;
+  outilActif = null;
+  $("#vue-insta").classList.remove("en-outil");
+  $("#page-outil").hidden = true;
+  $("#page-outil").innerHTML = "";
+  const acc = $("#creer-accueil");
+  acc.hidden = false;
+  acc.classList.remove("revient");
+  void acc.offsetWidth;
+  acc.classList.add("revient");
+  majEtatsOutils();
+  if (!depuisHistorique && history.state?.outil) history.back();
+  window.scrollTo({ top: 0 });
+}
+window.addEventListener("popstate", () => outilActif && fermerOutil(true));
+
+// Glisser depuis le bord gauche pour revenir, comme une vraie page
+{
+  let x0 = null, y0 = 0;
+  const page = $("#page-outil");
+  page.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    x0 = t.clientX < 28 ? t.clientX : null;
+    y0 = t.clientY;
+  }, { passive: true });
+  page.addEventListener("touchend", (e) => {
+    if (x0 === null) return;
+    const t = e.changedTouches[0];
+    if (t.clientX - x0 > 70 && Math.abs(t.clientY - y0) < 60) fermerOutil();
+    x0 = null;
+  }, { passive: true });
+}
+
+const compteCourant = () => etat.comptes.find((x) => x.slug === etat.compteChoisi) ?? etat.comptes[0];
+const RENDUS = { legende: pageLegende, reel: pageInspi, post: pageInspi, story: pageStories, planning: pagePlanning };
+
+function rendreOutil() {
+  const o = OUTILS[outilActif];
+  const page = $("#page-outil");
+  page.innerHTML = `
+    <div class="retour-barre"><button class="retour" id="retour">${CHEVRON_G}Créer</button></div>
+    <header class="page-tete">
+      <h2><span class="page-icone">${o.emoji}</span>${esc(o.titre)}</h2>
+      <p class="sous">${esc(o.sous)}</p>
+    </header>
+    ${outilActif === "planning" ? "" : `<div class="puces defile" id="page-comptes"></div>`}
+    <div id="page-corps"></div>`;
+  $("#retour").onclick = () => fermerOutil();
+  if (outilActif !== "planning") {
+    const zone = $("#page-comptes");
+    zone.innerHTML = etat.comptes.map((c) =>
+      `<button class="puce${c.slug === compteCourant()?.slug ? " actif" : ""}" data-slug="${esc(c.slug)}">${PASTILLE[c.slug] ?? "•"} ${esc(c.nom.replace(/^Le /, ""))}</button>`).join("");
+    for (const b of $$("button", zone)) {
+      b.onclick = () => {
+        if (etat.compteChoisi === b.dataset.slug) return;
+        etat.compteChoisi = b.dataset.slug;
+        $$("button", zone).forEach((x) => x.classList.toggle("actif", x === b));
+        RENDUS[outilActif]($("#page-corps"));
+      };
+    }
+  }
+  $(".puce.actif", $("#page-outil"))?.scrollIntoView({ inline: "center", block: "nearest" });
+  RENDUS[outilActif]($("#page-corps"));
+}
+
+/** Lance une demande longue ; le résultat est gardé même si on quitte la page. */
+function lancer(cle, fn) {
+  const r = (resultats[cle] = { fini: false, vu: false });
+  r.promesse = fn()
+    .then((v) => (r.valeur = v), (e) => (r.erreur = e.message))
+    .finally(() => {
+      r.fini = true;
+      const outil = cle.split(":")[0];
+      if (outilActif !== outil && !r.erreur) toast(`${OUTILS[outil].emoji} ${OUTILS[outil].titre} : c'est prêt`);
+      majEtatsOutils();
+    });
+  majEtatsOutils();
+  return r;
+}
+
+/** Affiche l'état d'une demande dans une zone, et se met à jour quand elle se termine. */
+function suivre(cle, zone, rendu, chargement, refaire) {
+  const r = resultats[cle];
+  zone.dataset.cle = cle;
+  if (!r) return;
+  if (!r.fini) {
+    zone.innerHTML = chargement;
+    r.promesse.then(() => zone.isConnected && zone.dataset.cle === cle && suivre(cle, zone, rendu, chargement, refaire));
     return;
   }
-  const c = etat.comptes.find((x) => x.slug === etat.compteChoisi);
-  if (!c) return (zone.innerHTML = vide("Choisis d'abord un compte."));
-  if (outil === "legende") return outilLegende(zone, c);
-  const titres = { reel: "🎬 Réels qui marchent", post: "🖼 Posts qui marchent", story: "📱 Idées de stories" };
-  zone.innerHTML = `<div class="carte">
-    <h3 class="titre-carte">${titres[outil]} · ${esc(c.nom)}</h3>
-    ${outil === "story" ? `<input id="theme" placeholder="Thème (facultatif) : Noël, brunch, nouvelle carte…">` : `<p class="sous">Je vais voir ce qui a marché ce mois-ci chez des restos du même style.</p>`}
-    <div class="rangee" style="margin-top:10px"><button class="bouton" id="lancer">C'est parti</button></div>
-    <div class="resultat" id="res"></div></div>`;
-  $("#lancer").onclick = (e) => occupe(e.currentTarget, async () => {
-    const res = $("#res");
-    res.innerHTML = attente("Ça prend jusqu'à 1 min…");
-    try {
-      const r = await instaApi("idees", { type: outil, slug: c.slug, sujet: $("#theme")?.value ?? "" });
-      res.innerHTML = htmlSur(r.html);
-      e.currentTarget && ($("#lancer").textContent = "🔄 Autres idées");
-    } catch (x) {
-      res.innerHTML = `<p class="erreur">${esc(x.message)}</p>`;
-    }
-  });
+  r.vu = true;
+  majEtatsOutils();
+  if (r.erreur) {
+    zone.innerHTML = `<div class="bloc-erreur"><p>${esc(r.erreur)}</p><button class="bouton discret petit">Réessayer</button></div>`;
+    $("button", zone).onclick = refaire;
+  } else rendu(r.valeur);
 }
+
+/** Petit indicateur sur l'accueil de Créer : en cours / prêt. */
+function majEtatsOutils() {
+  for (const el of $$("[data-etat]")) {
+    const rs = Object.entries(resultats).filter(([k]) => k.split(":")[0] === el.dataset.etat).map(([, v]) => v);
+    if (rs.some((r) => !r.fini)) el.innerHTML = `<span class="roue"></span>`;
+    else if (rs.some((r) => r.fini && !r.vu && !r.erreur)) el.innerHTML = `<span class="pret">Prêt</span>`;
+    else el.innerHTML = "";
+  }
+}
+
+function chargementCartes(texte, n = 3) {
+  return `<div class="attente-texte"><span class="roue"></span>${esc(texte)}</div>` +
+    Array.from({ length: n }, () => `<div class="squelette"><i></i><div><b></b><b></b><b class="court"></b></div></div>`).join("");
+}
+
+async function copier(texte, message = "Copié ✅") {
+  try {
+    await navigator.clipboard.writeText(texte);
+    toast(message);
+    return true;
+  } catch {
+    toast("Impossible de copier : sélectionne le texte à la main.", true);
+    return false;
+  }
+}
+
+// ---------- Réels / posts qui marchent ----------
+function pageInspi(corps) {
+  const c = compteCourant();
+  const format = outilActif;
+  const cle = `${format}:${c.slug}`;
+  corps.innerHTML = `<div id="inspi-res"></div>`;
+  const zone = $("#inspi-res", corps);
+  const go = () => {
+    lancer(cle, () => instaApi("idees", { type: format, slug: c.slug }));
+    afficher();
+  };
+  const afficher = () => suivre(cle, zone, (r) => rendreInspi(zone, r, format, go),
+    chargementCartes(`Je fouille chez une quinzaine de restos du même style… 1 à 2 min. Tu peux aller ailleurs, je garde le résultat.`), go);
+  if (!resultats[cle]) go();
+  else afficher();
+}
+
+function rendreInspi(zone, r, format, refaire) {
+  const items = r.items ?? [];
+  const notes = (r.notes ?? []).map((n) => `<p class="inspi-note">${esc(n)}</p>`).join("");
+  if (!items.length) {
+    zone.innerHTML = notes + vide("Rien de marquant trouvé pour le moment.") + `<button class="bouton discret plein-large" id="inspi-autre">🔄 Réessayer</button>`;
+    $("#inspi-autre", zone).onclick = refaire;
+    return;
+  }
+  zone.innerHTML = notes + items.map((x, i) => carteInspi(x, i, format)).join("") +
+    `<button class="bouton discret plein-large" id="inspi-autre">🔄 Piocher d'autres restos</button>`;
+  $("#inspi-autre", zone).onclick = refaire;
+  for (const img of $$("img", zone)) img.onerror = () => img.remove();
+  for (const b of $$("[data-copier]", zone)) b.onclick = () => copier(items[Number(b.dataset.copier)].idee, "Idée copiée ✅");
+  for (const p of $$(".inspi-legende", zone)) p.onclick = () => p.classList.toggle("ouvert");
+}
+
+function carteInspi(x, i, format) {
+  const perf = x.perf ? x.perf.replace(/\s*leur habitude.*/, "") : null;
+  const url = esc(x.url);
+  return `<article class="inspi">
+    <div class="inspi-haut">
+      <a class="inspi-media ${format}" href="${url}" target="_blank" rel="noopener">
+        <span class="inspi-fond">${esc((x.compte[0] ?? "?").toUpperCase())}</span>
+        ${x.image ? `<img src="${esc(x.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
+        <span class="inspi-rang">${i + 1}</span>
+        ${format === "reel" ? `<span class="inspi-lecture"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg></span>` : ""}
+      </a>
+      <div class="inspi-infos">
+        <div class="inspi-compte">
+          ${x.avatar ? `<img class="avatar" src="${esc(x.avatar)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc((x.compte[0] ?? "?").toUpperCase())}</span>`}
+          <span>@${esc(x.compte)}</span>
+        </div>
+        <div class="inspi-mesure">${esc(x.mesure ?? "")}</div>
+        ${perf ? `<div class="inspi-perf"><b>${esc(perf)}</b> leur moyenne</div>` : ""}
+        ${x.depuis ? `<div class="meta">${esc(x.depuis)}</div>` : ""}
+        ${x.legende ? `<p class="inspi-legende">« ${esc(x.legende)} »</p>` : ""}
+      </div>
+    </div>
+    ${x.pourquoi ? `<div class="inspi-pourquoi"><span class="inspi-label">Pourquoi ça marche</span>${esc(x.pourquoi)}</div>` : ""}
+    ${x.idee ? `<div class="inspi-idee"><div class="inspi-idee-tete"><span class="inspi-label">💡 À refaire chez nous</span><button class="mini-copier" data-copier="${i}" aria-label="Copier l'idée">Copier</button></div><p>${esc(x.idee)}</p></div>` : ""}
+    <a class="bouton discret petit plein-large inspi-voir" href="${url}" target="_blank" rel="noopener">Voir sur Insta ↗</a>
+  </article>`;
+}
+
+// ---------- Stories ----------
+const themesStory = {};
+function pageStories(corps) {
+  const c = compteCourant();
+  const cle = `story:${c.slug}`;
+  corps.innerHTML = `
+    <div class="carte formulaire">
+      <div class="champ-label">Un thème ? <span>facultatif</span></div>
+      <input id="theme" placeholder="Noël, brunch, nouvelle carte…" value="${esc(themesStory[c.slug] ?? "")}">
+      <div class="puces petites" id="themes">${["Coulisses", "Week-end", "Nouveauté", "L'équipe", "La saison"].map((t) => `<button class="puce">${esc(t)}</button>`).join("")}</div>
+      <button class="bouton plein-large" id="story-go">${resultats[cle] ? "🔄 Une autre séquence" : "Proposer une séquence"}</button>
+    </div>
+    <div id="story-res"></div>`;
+  const zone = $("#story-res", corps);
+  const champ = $("#theme", corps);
+  for (const b of $$("#themes .puce", corps)) b.onclick = () => (champ.value = b.textContent);
+  const go = () => {
+    themesStory[c.slug] = champ.value.trim();
+    lancer(cle, () => instaApi("idees", { type: "story", slug: c.slug, sujet: champ.value.trim() }));
+    $("#story-go", corps).textContent = "🔄 Une autre séquence";
+    afficher();
+  };
+  const afficher = () => suivre(cle, zone, (r) => rendreStories(zone, r), `<div class="attente-texte"><span class="roue"></span>J'écris la séquence… (jusqu'à 1 min)</div>`, go);
+  $("#story-go", corps).onclick = go;
+  if (resultats[cle]) afficher();
+}
+
+function rendreStories(zone, r) {
+  const st = r.stories ?? [];
+  zone.innerHTML = `
+    <div class="story-tete"><h3>${esc(r.titre ?? "Séquence")}</h3><span class="meta">${st.length} stories${st.length > 1 ? " · glisse →" : ""}</span></div>
+    <div class="storyboard">${st.map((s, i) => `
+      <div class="story">
+        <div class="story-barres">${st.map((_, j) => `<i class="${j <= i ? "plein" : ""}"></i>`).join("")}</div>
+        <div class="story-num">${i + 1}/${st.length}</div>
+        <div class="story-ecran">
+          <p class="story-texte">${esc(s.texte)}</p>
+          ${s.sticker ? `<span class="story-sticker">${esc(s.sticker)}</span>` : ""}
+        </div>
+        <div class="story-filmer"><span>🎥 À filmer</span>${esc(s.visuel)}</div>
+      </div>`).join("")}
+    </div>
+    <button class="bouton discret petit plein-large" id="story-copier">📋 Copier la séquence</button>`;
+  $("#story-copier", zone).onclick = () => copier(
+    `${r.titre}\n\n` + st.map((s, i) => `${i + 1}. ${s.visuel}\nTexte : ${s.texte}${s.sticker ? `\nSticker : ${s.sticker}` : ""}`).join("\n\n"),
+    "Séquence copiée ✅",
+  );
+}
+
+// ---------- Planning ----------
+let offsetPlanning = 0;
+function pagePlanning(corps) {
+  corps.innerHTML = `
+    <div class="onglets-mini" id="pl-semaine">
+      <button data-o="0" class="${offsetPlanning === 0 ? "actif" : ""}">Cette semaine</button>
+      <button data-o="1" class="${offsetPlanning === 1 ? "actif" : ""}">Semaine prochaine</button>
+    </div>
+    <div id="pl-res"></div>`;
+  for (const b of $$("#pl-semaine button", corps)) {
+    b.onclick = () => {
+      offsetPlanning = Number(b.dataset.o);
+      $$("#pl-semaine button", corps).forEach((x) => x.classList.toggle("actif", x === b));
+      planningSemaineUI($("#pl-res", corps));
+    };
+  }
+  planningSemaineUI($("#pl-res", corps));
+}
+
+function planningSemaineUI(zone) {
+  const offset = offsetPlanning;
+  const cle = `planning:${offset}`;
+  const go = (inverser = false) => {
+    lancer(cle, () => instaApi("planning", { offset, inverser }));
+    afficher();
+  };
+  const afficher = () => suivre(cle, zone, (r) => rendrePlanning(zone, r, go),
+    chargementCartes("Je prépare une idée par créneau… (jusqu'à 1 min)", 4), () => go());
+  if (resultats[cle]) return afficher();
+  zone.dataset.cle = cle;
+  zone.innerHTML = `<div class="carte appel">
+    <p>${offset === 0 ? "Les idées pour les créneaux de cette semaine" : "Les idées pour les créneaux de la semaine prochaine"}, compte par compte.</p>
+    <button class="bouton plein-large" id="pl-go">Proposer les idées</button></div>`;
+  $("#pl-go", zone).onclick = () => go();
+}
+
+function rendrePlanning(zone, r, go) {
+  const jourFr = (iso, opts) => new Date(iso + "T12:00:00Z").toLocaleDateString("fr-FR", { timeZone: "UTC", ...opts });
+  const aujourdhui = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+  zone.innerHTML = `
+    <div class="pl-tete">
+      <div><h3>Du ${jourFr(r.debut, { day: "numeric", month: "short" })} au ${jourFr(r.fin, { day: "numeric", month: "short" })}</h3>
+      <span class="meta">${PASTILLE["chien-fou"]} Chien Fou : ${esc(r.chienFou)}</span></div>
+      <button class="bouton discret petit" id="pl-inv">🔁 Inverser</button>
+    </div>
+    ${(r.jours ?? []).map((j) => `
+      <section class="pl-jour${j.date === aujourdhui ? " aujourdhui" : ""}">
+        <h4>${esc(j.jour)} <span>${jourFr(j.date, { day: "numeric", month: "long" })}</span>${j.date === aujourdhui ? `<em>Aujourd'hui</em>` : ""}</h4>
+        ${j.creneaux.map((cr) => `
+          <div class="pl-creneau" style="--c:${couleur(cr.slug)}">
+            <div class="pl-ligne">
+              <span class="resto">${PASTILLE[cr.slug] ?? "•"} ${esc(cr.compte.replace(/^Le /, ""))}</span>
+              <span class="format f-${esc(cr.format.toLowerCase())}">${esc(FORMATS[cr.format] ?? cr.format)}</span>
+            </div>
+            ${cr.theme ? `<span class="etiquette">${esc(cr.theme)}</span>` : ""}
+            <p>${esc(cr.idee)}</p>
+          </div>`).join("")}
+      </section>`).join("")}
+    <button class="bouton discret plein-large" id="pl-autre">🔄 Autres idées</button>`;
+  $("#pl-autre", zone).onclick = () => go(false);
+  $("#pl-inv", zone).onclick = () => go(true);
+}
+
+// ---------- Légende ----------
+const brouillon = { media: null, url: null, video: false, brief: "", ville: null, resultat: null };
 
 /** Réduit une photo (1600 px max) et la renvoie en base64. */
 function lirePhoto(fichier) {
@@ -813,7 +1084,6 @@ function lirePhoto(fichier) {
       cv.height = Math.round(img.height * k);
       cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
       ok({ mime: "image/jpeg", data: cv.toDataURL("image/jpeg", 0.85).split(",")[1] });
-      URL.revokeObjectURL(img.src);
     };
     img.onerror = () => ko(new Error("Photo illisible"));
     img.src = URL.createObjectURL(fichier);
@@ -828,75 +1098,117 @@ function lireFichier(fichier) {
   });
 }
 
-function outilLegende(zone, c) {
-  const villes = etat.lieux.filter((l) => l.compte_slug === c.slug && l.ville).map((l) => l.ville);
-  zone.innerHTML = `<div class="carte">
-    <h3 class="titre-carte">✍️ Légende · ${esc(c.nom)}</h3>
-    <label class="depot" id="depot"><span id="depot-txt">📸 Touche pour choisir une photo ou une vidéo</span>
-      <input type="file" id="fichier" accept="image/*,video/*"></label>
-    ${villes.length > 1 ? `<select id="ville">${villes.map((v) => `<option>${esc(v)}</option>`).join("")}</select>` : ""}
-    <input id="brief" placeholder="Ce que tu veux mettre en avant (facultatif)">
-    <div class="rangee" style="margin-top:10px"><button class="bouton" id="ecrire">Écrire la légende</button></div>
-    <div id="res-leg"></div></div>`;
-  let media = null;
-  $("#fichier").onchange = async (e) => {
+function apercuMedia() {
+  if (!brouillon.url) {
+    return `<span class="depot-vide">
+      <svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.7l1.3-2h5l1.3 2h1.7A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12.3" r="3.4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      <b>Ajoute une photo ou une vidéo</b><small>Ou écris juste ce que tu veux mettre en avant</small></span>`;
+  }
+  return (brouillon.video ? `<video src="${brouillon.url}" muted playsinline autoplay loop></video>` : `<img src="${brouillon.url}" alt="">`) +
+    `<span class="depot-changer">Changer</span>`;
+}
+
+function pageLegende(corps) {
+  const c = compteCourant();
+  const villes = etat.lieux.filter((l) => l.compte_slug === c.slug && l.ville).map((l) => l.ville).sort((a, b) => a.localeCompare(b, "fr"));
+  if (!villes.includes(brouillon.ville)) brouillon.ville = villes[0] ?? null;
+  corps.innerHTML = `
+    <label class="depot-grand${brouillon.url ? " rempli" : ""}" id="depot">${apercuMedia()}<input type="file" id="fichier" accept="image/*,video/*"></label>
+    ${villes.length > 1 ? `<div class="champ-label">Ville</div>
+      <div class="puces" id="villes">${villes.map((v) => `<button class="puce${v === brouillon.ville ? " actif" : ""}">${esc(v)}</button>`).join("")}</div>` : ""}
+    <div class="champ-label">Ce que tu veux mettre en avant <span>facultatif</span></div>
+    <textarea id="brief" rows="2" placeholder="Ex : le nouveau burger, la terrasse qui rouvre…">${esc(brouillon.brief)}</textarea>
+    <button class="bouton plein-large" id="ecrire">Écrire la légende</button>
+    <div id="res-leg"></div>`;
+  for (const b of $$("#villes .puce", corps)) {
+    b.onclick = () => {
+      brouillon.ville = b.textContent;
+      $$("#villes .puce", corps).forEach((x) => x.classList.toggle("actif", x === b));
+    };
+  }
+  $("#brief", corps).oninput = (e) => (brouillon.brief = e.target.value);
+  $("#fichier", corps).onchange = async (e) => {
     const f = e.target.files[0];
     if (!f) return;
     const video = f.type.startsWith("video/");
     if (video && f.size > 12 * 1024 * 1024) {
-      toast("Vidéo trop lourde (12 Mo max) : envoie une photo de la vidéo à la place.", true);
+      toast("Vidéo trop lourde (12 Mo max) : envoie une capture de la vidéo à la place.", true);
       e.target.value = "";
       return;
     }
-    const url = URL.createObjectURL(f);
-    $("#depot-txt").innerHTML = video ? `<video src="${url}" muted playsinline></video>${esc(f.name)}` : `<img src="${url}" alt="">Touche pour changer`;
+    if (brouillon.url) URL.revokeObjectURL(brouillon.url);
+    Object.assign(brouillon, { url: URL.createObjectURL(f), video, media: null });
+    const depot = $("#depot", corps);
+    depot.classList.add("rempli");
+    for (const n of [...depot.childNodes]) if (n.id !== "fichier") n.remove();
+    depot.insertAdjacentHTML("afterbegin", apercuMedia());
     try {
-      media = video ? await lireFichier(f) : await lirePhoto(f);
+      brouillon.media = video ? await lireFichier(f) : await lirePhoto(f);
     } catch (x) {
       toast(x.message, true);
     }
   };
-  $("#ecrire").onclick = (e) => occupe(e.currentTarget, async () => {
-    const brief = $("#brief").value.trim();
-    if (!media && !brief) return toast("Ajoute une photo ou écris ce que tu veux mettre en avant.", true);
-    const res = $("#res-leg");
-    res.innerHTML = attente(media?.mime.startsWith("video/") ? "Je regarde la vidéo et j'écris… (jusqu'à 1 min)" : "J'écris la légende…");
+  const res = $("#res-leg", corps);
+  $("#ecrire", corps).onclick = (e) => occupe(e.currentTarget, async () => {
+    const brief = brouillon.brief.trim();
+    if (!brouillon.media && !brief) return toast("Ajoute une photo ou écris ce que tu veux mettre en avant.", true);
+    res.innerHTML = `<div class="attente-texte"><span class="roue"></span>${brouillon.video ? "Je regarde la vidéo et j'écris… (jusqu'à 1 min)" : "J'écris la légende…"}</div>`;
+    res.scrollIntoView({ behavior: "smooth", block: "nearest" });
     try {
-      const r = await instaApi("legende", { slug: c.slug, ville: $("#ville")?.value ?? villes[0] ?? null, brief, media });
-      afficherLegende(res, r);
+      const r = await instaApi("legende", { slug: c.slug, ville: brouillon.ville, brief, media: brouillon.media });
+      brouillon.resultat = { slug: c.slug, ville: brouillon.ville, r };
+      afficherLegende(res, c);
     } catch (x) {
-      res.innerHTML = `<p class="erreur">${esc(x.message)}</p>`;
+      res.innerHTML = `<div class="bloc-erreur"><p>${esc(x.message)}</p></div>`;
     }
   });
+  if (brouillon.resultat?.slug === c.slug) afficherLegende(res, c);
 }
 
-function afficherLegende(res, r) {
+const RETOUCHES = { "Plus courte": "Fais plus court.", "Plus drôle": "Plus drôle, avec une pointe d'humour.", "Plus simple": "Plus simple et plus direct.", "Autre version": "" };
+function afficherLegende(res, c) {
+  const { r, ville } = brouillon.resultat;
   res.innerHTML = `
-    <div class="titre-section">Légende</div>
-    ${r.manque?.length ? `<p class="trad">⚠️ Il manque : ${esc(r.manque.join(" ; "))}</p>` : ""}
-    <textarea id="leg" rows="9">${esc(r.texte)}</textarea>
-    <div class="pile" style="margin-top:8px">
-      <button class="bouton plein-large" id="copier">📋 Copier</button>
-      <div class="rangee"><input id="consigne" placeholder="Retouche : plus court, plus drôle…"><button class="bouton discret" id="retoucher">🔄</button></div>
-    </div>`;
-  $("#copier").onclick = async () => {
-    try {
-      await navigator.clipboard.writeText($("#leg").value);
-      toast("Copiée ✅ Colle-la dans Insta.");
-      instaApi("legende_valider", { id: r.id, texte: $("#leg").value }).catch(() => {});
-    } catch {
-      $("#leg").select();
-      toast("Sélectionnée : copie-la à la main.", true);
-    }
+    <div class="titre-section">Ta légende</div>
+    ${r.manque?.length ? `<p class="alerte-douce">⚠️ Il manque ${esc(r.manque.join(" ; "))}</p>` : ""}
+    <div class="apercu-insta">
+      <div class="ai-tete"><span class="avatar">${PASTILLE[c.slug] ?? "•"}</span><b>${esc(c.ig_username ?? c.nom)}</b>${ville ? `<span class="meta">${esc(ville)}</span>` : ""}</div>
+      ${brouillon.url ? (brouillon.video ? `<video class="ai-media" src="${brouillon.url}" muted playsinline autoplay loop></video>` : `<img class="ai-media" src="${brouillon.url}" alt="">`) : ""}
+      <textarea id="leg" class="ai-texte" spellcheck="false">${esc(r.texte)}</textarea>
+    </div>
+    <button class="bouton plein-large" id="copier">📋 Copier la légende</button>
+    <div class="champ-label">Retoucher</div>
+    <div class="puces" id="retouches">${Object.keys(RETOUCHES).map((k) => `<button class="puce">${esc(k)}</button>`).join("")}</div>
+    <div class="rangee"><input id="consigne" placeholder="Ou dis-moi quoi changer…"><button class="bouton discret" id="retoucher">OK</button></div>`;
+  const ta = $("#leg", res);
+  const ajuster = () => {
+    ta.style.height = "auto";
+    ta.style.height = ta.scrollHeight + 2 + "px";
   };
-  $("#retoucher").onclick = (e) => occupe(e.currentTarget, async () => {
+  ta.oninput = () => {
+    r.texte = ta.value;
+    ajuster();
+  };
+  requestAnimationFrame(ajuster);
+  $("#copier", res).onclick = async () => {
+    if (await copier(ta.value, "Copiée ✅ Colle-la dans Insta.")) instaApi("legende_valider", { id: r.id, texte: ta.value }).catch(() => {});
+  };
+  const retoucher = (bouton, consigne) => occupe(bouton, async () => {
     try {
-      const n = await instaApi("legende_retouche", { id: r.id, texte: $("#leg").value, consigne: $("#consigne").value.trim() });
-      afficherLegende(res, n);
+      const n = await instaApi("legende_retouche", { id: r.id, texte: ta.value, consigne });
+      brouillon.resultat = { ...brouillon.resultat, r: n };
+      afficherLegende(res, c);
+      toast("Nouvelle version ✨");
     } catch (x) {
       toast(x.message, true);
     }
   });
+  for (const b of $$("#retouches .puce", res)) b.onclick = () => retoucher(b, RETOUCHES[b.textContent] || undefined);
+  $("#retoucher", res).onclick = (e) => {
+    const consigne = $("#consigne", res).value.trim();
+    if (!consigne) return toast("Écris ce que tu veux changer.", true);
+    retoucher(e.currentTarget, consigne);
+  };
 }
 
 // ---------- Stats ----------
