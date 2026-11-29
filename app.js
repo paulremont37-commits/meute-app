@@ -997,6 +997,118 @@ async function dessinerAbonnes() {
     }).join("")}</div>`;
 }
 
+// ---------- Mise en page de l'analyse de la semaine (texte du bot → cartes) ----------
+const decoder = (html) => {
+  const d = new DOMParser().parseFromString(`<p>${html}</p>`, "text/html");
+  return (d.body.textContent ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+};
+const premierLien = (html) => (html.match(/href="(https?:[^"]+)"/) ?? [])[1] ?? null;
+const EMOJI_DEBUT = /^(\p{Extended_Pictographic}|\p{Emoji_Presentation})\uFE0F?\s*/u;
+const sansEmoji = (t) => t.replace(EMOJI_DEBUT, "").trim();
+const emojiDe = (t) => (t.match(EMOJI_DEBUT) ?? [""])[0].trim();
+
+function puceEvol(t) {
+  const m = t.match(/([+\-−])\s?(\d[\d\s,.]*)\s?%/);
+  if (!m) return "";
+  const hausse = m[1] === "+";
+  return `<span class="evol ${hausse ? "hausse" : "baisse"}">${hausse ? "▲" : "▼"} ${esc(m[2].trim())} %</span>`;
+}
+
+/** « Label : valeur (détail) » → une ligne de stat. */
+function ligneStat(emoji, morceau) {
+  const i = morceau.indexOf(" : ");
+  if (i < 0) return `<div class="stat-ligne"><span class="stat-ico">${emoji}</span><span class="stat-libelle">${esc(morceau)}</span></div>`;
+  const libelle = morceau.slice(0, i).replace(/^./, (x) => x.toUpperCase());
+  let valeur = morceau.slice(i + 3);
+  let detail = "";
+  const p = valeur.indexOf(" (");
+  if (p > 0 && valeur.endsWith(")")) {
+    detail = valeur.slice(p + 2, -1);
+    valeur = valeur.slice(0, p);
+  }
+  const seulEvol = /^[+\-−]\s?\d[\d\s,.]*\s?%$/.test(detail.trim());
+  return `<div class="stat-ligne"><span class="stat-ico">${emoji}</span>
+    <span class="stat-libelle">${esc(libelle)}${detail && !seulEvol ? `<small>${esc(detail)}</small>` : ""}</span>
+    <span class="stat-valeur">${esc(valeur)}${detail ? puceEvol(detail) : ""}</span></div>`;
+}
+
+function rendreAnalyse(corps) {
+  try {
+    const blocs = String(corps ?? "").split(/\n\s*\n/).map((b) => b.split("\n").filter((l) => l.trim()));
+    const out = [];
+    let titre = "";
+    for (const lignesHtml of blocs) {
+      const lignes = lignesHtml.map(decoder);
+      if (!lignes.length) continue;
+      const tete = lignes[0];
+      if (tete.startsWith("📊")) {
+        titre = sansEmoji(tete);
+        lignesHtml.shift();
+        lignes.shift();
+        if (!lignes.length) continue;
+      }
+      // Le top / le moins bon
+      if (/^(🏆|🫥)/u.test(lignes[0])) {
+        const bon = lignes[0].startsWith("🏆");
+        const brut = sansEmoji(lignes[0]);
+        const [nom, ...reste] = brut.split(" · ");
+        const suite = reste.join(" · ");
+        const coupe = suite.lastIndexOf(" : ");
+        const quoi = coupe > 0 ? suite.slice(0, coupe) : suite;
+        const chiffres = coupe > 0 ? suite.slice(coupe + 3).split(", ") : [];
+        const lien = premierLien(lignesHtml.join(" "));
+        const pourquoi = lignes.slice(1).filter((l) => l.startsWith("•")).map((l) => l.replace(/^•\s*/, ""));
+        const sousTitre = lignes.slice(1).find((l) => !l.startsWith("•")) ?? "";
+        out.push(`<div class="analyse-carte ${bon ? "bonne" : "moins"}">
+          <div class="analyse-etiquette">${bon ? "🏆" : "🫥"} ${esc(nom)}</div>
+          <div class="analyse-quoi">${lien ? `<a href="${esc(lien)}" target="_blank" rel="noopener">${esc(quoi)}</a>` : esc(quoi)}</div>
+          ${chiffres.length ? `<div class="puces-chiffres">${chiffres.map((c) => `<span>${esc(c)}</span>`).join("")}</div>` : ""}
+          ${pourquoi.length ? `<div class="titre-section">${esc(sousTitre.replace(/:\s*$/, "").trim() || (bon ? "Pourquoi ça a marché" : "Pourquoi ça a moins marché"))}</div>
+          <ul class="analyse-liste">${pourquoi.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+        </div>`);
+        continue;
+      }
+      // Listes « À refaire » / « À revoir »
+      if (lignes.slice(1).length && lignes.slice(1).every((l) => l.startsWith("•"))) {
+        const refaire = lignes[0].startsWith("🔁");
+        out.push(`<div class="analyse-conseils ${refaire ? "refaire" : "revoir"}">
+          <div class="titre-section">${esc(emojiDe(lignes[0]))} ${esc(sansEmoji(lignes[0]).replace(/:$/, ""))}</div>
+          <ul class="analyse-liste">${lignes.slice(1).map((l) => `<li>${esc(l.replace(/^•\s*/, ""))}</li>`).join("")}</ul></div>`);
+        continue;
+      }
+      // Bloc de chiffres (lignes « emoji Label : valeur »)
+      if (lignes.some((l) => emojiDe(l) && l.includes(" : "))) {
+        const rangs = [];
+        let note = "";
+        for (const l of lignes) {
+          if (/^\(.*\)$/.test(l)) { note = l.slice(1, -1); continue; }
+          const e = emojiDe(l) || "•";
+          let morceaux = sansEmoji(l).split(" · ");
+          // « carrousels 763 · réels 1 763 » : une seule valeur, on ne coupe pas
+          if (morceaux.slice(1).some((m) => !sansEmoji(m).includes(" : ") && !/^dont /.test(sansEmoji(m)))) morceaux = [sansEmoji(l)];
+          for (const [k, m] of morceaux.entries()) {
+            const em = k === 0 ? e : (emojiDe(m) || "");
+            const texte = sansEmoji(m);
+            // « dont 59 % de non-abonnés » : précision de la ligne d'avant
+            if (!texte.includes(" : ") && rangs.length) {
+              rangs[rangs.length - 1] = rangs[rangs.length - 1].replace("</span>\n    <span class=\"stat-valeur\">", `<small>${esc(texte)}</small></span>\n    <span class="stat-valeur">`);
+              continue;
+            }
+            rangs.push(ligneStat(em, texte));
+          }
+        }
+        out.push(`<div class="analyse-stats">${rangs.join("")}${note ? `<p class="meta">${esc(note)}</p>` : ""}</div>`);
+        continue;
+      }
+      out.push(`<p class="analyse-texte">${esc(lignes.join(" "))}</p>`);
+    }
+    if (!out.length) return htmlSur(corps);
+    return `${titre ? `<div class="analyse-titre">${esc(titre)}</div>` : ""}${out.join("")}`;
+  } catch {
+    return htmlSur(corps);
+  }
+}
+
 async function afficherRecap() {
   const slug = etat.compteStats;
   const zone = $("#zone-stats");
@@ -1006,7 +1118,7 @@ async function afficherRecap() {
   const r = data?.[0];
   zone.innerHTML = `<div class="carte">
     <div class="avis-tete"><h3 class="titre-carte">Analyse de la semaine</h3><button class="bouton discret petit" id="maj-stats">🔄 Actualiser</button></div>
-    ${r ? `<p class="meta">Analyse du ${new Date(r.created_at).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</p><div class="resultat">${htmlSur(r.corps)}</div>`
+    ${r ? `<p class="meta">Analyse du ${new Date(r.created_at).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</p><div class="resultat">${rendreAnalyse(r.corps)}</div>`
       : `<p class="sous">${c?.ig_username ? "Pas encore d'analyse ici : appuie sur Actualiser (environ 1 min)." : "Ce compte n'est pas encore connecté à Instagram."}</p>`}
   </div>`;
   $("#maj-stats").onclick = (e) => occupe(e.currentTarget, async () => {
