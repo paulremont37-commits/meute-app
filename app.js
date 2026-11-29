@@ -9,7 +9,7 @@ const F = `${SB_URL}/functions/v1`;
 const sb = createClient(SB_URL, SB_CLE, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 
 // ---------- Préférences d'affichage (enregistrées sur ce téléphone) ----------
-const PREFS_DEF = { theme: "auto", taille: "normal", demarrage: "avis" };
+const PREFS_DEF = { theme: "auto", taille: "normal", demarrage: "avis", faceid: true };
 const prefs = { ...PREFS_DEF, ...JSON.parse(localStorage.getItem("meute:prefs") || "{}") };
 const sombreSysteme = window.matchMedia("(prefers-color-scheme: dark)");
 function appliquerPrefs() {
@@ -176,6 +176,8 @@ async function demarrer() {
   const { data } = await sb.auth.getSession();
   if (location.hash.includes("type=recovery")) return; // géré par PASSWORD_RECOVERY
   if (!data.session) return montrer("ecran-connexion");
+  // Session retrouvée : Face ID avant d'afficher quoi que ce soit
+  await faceIdAuLancement();
   await entrer(data.session);
 }
 
@@ -186,7 +188,7 @@ $("#continuer-safari").onclick = () => {
 
 // ---------- Connexion ----------
 let modeConnexion = "connexion";
-for (const b of $$(".onglets-mini button")) {
+for (const b of $$("#ecran-connexion .onglets-mini button")) {
   b.onclick = () => {
     modeConnexion = b.dataset.mode;
     $$(".onglets-mini button").forEach((x) => x.classList.toggle("actif", x === b));
@@ -262,6 +264,7 @@ async function entrer(session) {
   aller(location.hash.length > 1 ? location.hash.slice(1).split("&")[0] : prefs.demarrage);
   toutRafraichir();
   majNotifs();
+  setTimeout(proposerFaceId, 1200);
 }
 
 // ---------- Navigation ----------
@@ -284,6 +287,7 @@ function aller(vue) {
   if (vue === "stats") chargerStats();
   if (vue === "listes") chargerListes();
   if (vue === "reglages") {
+    majFaceIdReglage();
     majNotifs();
     dessinerTypesNotifs();
   }
@@ -457,6 +461,8 @@ function brancherTempsReel() {
 
 // Retour dans l'app : on remet tout à jour (iOS coupe la connexion en arrière-plan)
 document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") faceId.cacheLe = Date.now();
+  if (document.visibilityState === "visible" && etat.session && faceId.cacheLe && Date.now() - faceId.cacheLe > 5 * 60_000) verrouiller();
   if (document.visibilityState === "visible") navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
   if (document.visibilityState === "visible" && etat.session) {
     toutRafraichir();
@@ -2069,3 +2075,188 @@ function menuListe(l) {
   }
 }
 $("#nouvelle-liste").onclick = nouvelleListe;
+
+
+// =====================================================================
+// FACE ID (clé d'accès de l'iPhone, vérifiée sur le téléphone)
+// =====================================================================
+const faceId = { cacheLe: 0, verrouille: false, dispo: null };
+const octetsAleatoires = (n) => crypto.getRandomValues(new Uint8Array(n));
+const versB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const depuisB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+const cleFaceId = () => {
+  try {
+    return JSON.parse(localStorage.getItem("meute:faceid") || "null");
+  } catch {
+    return null;
+  }
+};
+
+async function faceIdDispo() {
+  if (faceId.dispo !== null) return faceId.dispo;
+  try {
+    faceId.dispo = !!(window.PublicKeyCredential && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()));
+  } catch {
+    faceId.dispo = false;
+  }
+  return faceId.dispo;
+}
+
+/** Enregistre une clé d'accès sur ce téléphone (Face ID demandé une fois). */
+async function activerFaceId(email, prenom) {
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      rp: { name: "La Meute", id: location.hostname },
+      user: { id: octetsAleatoires(16), name: email, displayName: prenom || email },
+      challenge: octetsAleatoires(32),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" },
+      timeout: 60_000,
+      attestation: "none",
+    },
+  });
+  localStorage.setItem("meute:faceid", JSON.stringify({ id: versB64u(cred.rawId), email: email.toLowerCase() }));
+}
+
+/** Demande Face ID. Renvoie true si c'est bien la personne. */
+async function verifierFaceId() {
+  const cle = cleFaceId();
+  if (!cle) return false;
+  const r = await navigator.credentials.get({
+    publicKey: {
+      challenge: octetsAleatoires(32),
+      rpId: location.hostname,
+      allowCredentials: [{ type: "public-key", id: depuisB64u(cle.id), transports: ["internal", "hybrid"] }],
+      userVerification: "required",
+      timeout: 60_000,
+    },
+  });
+  return !!r && versB64u(r.rawId) === cle.id;
+}
+
+function messageErreurFaceId(e) {
+  if (e?.name === "NotAllowedError") return "Face ID annulé ou pas reconnu. Réessaie.";
+  if (e?.name === "InvalidStateError") return "Une clé existe déjà pour ce téléphone.";
+  return "Face ID n'a pas marché : " + (e?.message ?? "erreur inconnue");
+}
+
+/** Au lancement : premier réglage, ou déverrouillage. Ne rend la main qu'une fois déverrouillé. */
+async function faceIdAuLancement() {
+  if (!prefs.faceid || !(await faceIdDispo())) return;
+  const { data } = await sb.auth.getSession();
+  const email = data.session?.user?.email?.toLowerCase();
+  if (!email) return;
+  const cle = cleFaceId();
+  if (!cle || cle.email !== email) return; // pas encore activé ici : on le propose une fois dans l'app
+  await new Promise((ok) => verrouiller(ok));
+}
+
+function verrouiller(quandOuvert) {
+  if (faceId.verrouille || !prefs.faceid || !cleFaceId()) return quandOuvert?.();
+  faceId.verrouille = true;
+  const v = $("#verrou");
+  $("#verrou-titre").textContent = "App verrouillée";
+  $("#verrou-texte").textContent = "Déverrouille avec Face ID pour continuer.";
+  $("#verrou-bouton").textContent = "Déverrouiller avec Face ID";
+  $("#verrou-autre").textContent = "Utiliser mon mot de passe";
+  $("#verrou-erreur").hidden = true;
+  v.hidden = false;
+  document.body.style.overflow = "hidden";
+  const ouvrir = () => {
+    faceId.verrouille = false;
+    faceId.cacheLe = 0;
+    v.classList.add("sort");
+    setTimeout(() => {
+      v.hidden = true;
+      v.classList.remove("sort");
+      document.body.style.overflow = "";
+    }, 220);
+    quandOuvert?.();
+  };
+  const essayer = async (auto = false) => {
+    $("#verrou-erreur").hidden = true;
+    try {
+      if (await verifierFaceId()) ouvrir();
+    } catch (e) {
+      // Essai automatique refusé (l'iPhone veut parfois un geste) : on attend simplement le bouton
+      if (auto) return;
+      $("#verrou-erreur").textContent = messageErreurFaceId(e);
+      $("#verrou-erreur").hidden = false;
+    }
+  };
+  $("#verrou-bouton").onclick = (e) => occupe(e.currentTarget, () => essayer());
+  $("#verrou-autre").onclick = async () => {
+    // Retour à l'écran de connexion : le mot de passe déverrouille aussi
+    faceId.verrouille = false;
+    v.hidden = true;
+    document.body.style.overflow = "";
+    await sb.auth.signOut();
+    montrer("ecran-connexion");
+  };
+  // Face ID se lance tout seul ; si l'iPhone attend un geste, le bouton est là
+  setTimeout(() => essayer(true), 350);
+}
+
+/** Proposé une fois dans l'app (activé d'office) : il faut un geste pour créer la clé. */
+async function proposerFaceId() {
+  if (!prefs.faceid || !(await faceIdDispo()) || !etat.moi) return;
+  const cle = cleFaceId();
+  if (cle && cle.email === etat.moi.email.toLowerCase()) return;
+  if (sessionStorage.getItem("meute:faceid-plus-tard")) return;
+  const v = $("#verrou");
+  $("#verrou-titre").textContent = "Active Face ID";
+  $("#verrou-texte").textContent = "L'app te demandera ton visage à chaque ouverture et quand tu reviens après 5 min. Personne d'autre ne pourra l'ouvrir sur ce téléphone.";
+  $("#verrou-bouton").textContent = "Activer Face ID";
+  $("#verrou-autre").textContent = "Plus tard";
+  $("#verrou-erreur").hidden = true;
+  v.hidden = false;
+  $("#verrou-bouton").onclick = (e) => occupe(e.currentTarget, async () => {
+    try {
+      await activerFaceId(etat.moi.email, etat.moi.prenom);
+      v.hidden = true;
+      toast("Face ID activé ✅");
+      majFaceIdReglage();
+    } catch (x) {
+      $("#verrou-erreur").textContent = messageErreurFaceId(x);
+      $("#verrou-erreur").hidden = false;
+    }
+  });
+  $("#verrou-autre").onclick = () => {
+    sessionStorage.setItem("meute:faceid-plus-tard", "1");
+    v.hidden = true;
+    toast("Tu peux l'activer dans Moi › Sécurité.");
+  };
+}
+
+async function majFaceIdReglage() {
+  const dispo = await faceIdDispo();
+  const cle = cleFaceId();
+  const actif = dispo && prefs.faceid && cle && cle.email === etat.moi?.email?.toLowerCase();
+  const box = $("#faceid-actif");
+  box.checked = !!actif;
+  box.disabled = !dispo;
+  $("#faceid-info").hidden = dispo;
+  $("#faceid-info").textContent = "Face ID n'est pas disponible ici (ouvre l'app depuis l'écran d'accueil de l'iPhone).";
+}
+$("#faceid-actif").onchange = async (e) => {
+  const box = e.target;
+  if (!box.checked) {
+    prefs.faceid = false;
+    enregistrerPrefs();
+    localStorage.removeItem("meute:faceid");
+    toast("Face ID désactivé");
+    return;
+  }
+  prefs.faceid = true;
+  enregistrerPrefs();
+  try {
+    const cle = cleFaceId();
+    if (!cle || cle.email !== etat.moi.email.toLowerCase()) await activerFaceId(etat.moi.email, etat.moi.prenom);
+    toast("Face ID activé ✅");
+  } catch (x) {
+    box.checked = false;
+    prefs.faceid = false;
+    enregistrerPrefs();
+    toast(messageErreurFaceId(x), true);
+  }
+};

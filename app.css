@@ -524,3 +524,16 @@ a.bouton { text-decoration: none; }
 #l-titre { margin-top: 4px; }
 .bouton.danger.confirmer { background: var(--rouge); color: #fff; }
 .feuille .actions { display: grid; gap: 8px; margin-top: 18px; }
+
+/* ---------- v2.7 : verrou Face ID ---------- */
+.verrou { position: fixed; inset: 0; z-index: 90; background: var(--beige); display: flex; align-items: center; justify-content: center; padding: calc(24px + var(--haut)) 26px calc(24px + var(--bas)); animation: fondu .2s; }
+.verrou.sort { opacity: 0; transform: scale(1.03); transition: opacity .22s, transform .22s; }
+.verrou-corps { width: 100%; max-width: 360px; text-align: center; }
+.verrou .logo-grand { width: min(200px, 56vw); margin-bottom: 34px; }
+.verrou-icone { width: 74px; height: 74px; margin: 0 auto 18px; border-radius: 22px; background: var(--surface); border: 1px solid var(--ligne); display: grid; place-items: center; color: var(--encre); }
+.verrou-icone svg { width: 44px; height: 44px; }
+.verrou h2 { font-size: 26px; }
+.verrou .sous { margin: 8px 0 24px; font-size: 14.5px; }
+.verrou .erreur { margin-top: 12px; }
+:root[data-theme="sombre"] .verrou .logo-grand { content: url(icons/logo-beige.png); }
+#groupe-faceid .reglage { border-bottom: 0; padding: 0; } #groupe-faceid .aide { margin-top: 10px; }
