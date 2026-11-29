@@ -253,6 +253,7 @@ async function entrer(session) {
   }
   etat.moi = { prenom: m.prenom, email, notifs: m.notifs ?? {} };
   $("#prenom").textContent = m.prenom;
+  $("#initiale").textContent = (m.prenom || "?").charAt(0).toUpperCase();
   $("#form-nom [name=prenom]").value = m.prenom;
   $("#email-connecte").textContent = email;
   montrer("app");
@@ -264,13 +265,15 @@ async function entrer(session) {
 }
 
 // ---------- Navigation ----------
-const VUES = ["avis", "insta", "activite", "reglages"];
+const VUES = ["avis", "insta", "creer", "stats", "activite", "reglages"];
 function aller(vue) {
   if (!VUES.includes(vue)) vue = "avis";
+  if (vue === "activite" && etat.vue && etat.vue !== "activite") etat.vuePrecedente = etat.vue;
   etat.vue = vue;
   for (const v of $$(".vue")) v.hidden = v.dataset.vue !== vue;
   for (const b of $$("#barre button")) b.classList.toggle("actif", b.dataset.aller === vue);
-  history.replaceState(null, "", "#" + vue);
+  $("#cloche").classList.toggle("actif", vue === "activite");
+  history.replaceState(history.state, "", "#" + vue);
   window.scrollTo({ top: 0 });
   if (vue === "activite") {
     etat.derniereVueActivite = Date.now();
@@ -278,6 +281,7 @@ function aller(vue) {
     $("#badge-activite").hidden = true;
     chargerActivite();
   }
+  if (vue === "stats") chargerStats();
   if (vue === "reglages") {
     majNotifs();
     dessinerTypesNotifs();
@@ -285,23 +289,69 @@ function aller(vue) {
 }
 for (const b of $$("#barre button")) {
   b.onclick = () => {
-    // Toucher « Insta » quand un outil de Créer est ouvert = retour à Créer
-    if (b.dataset.aller === "insta" && etat.vue === "insta" && outilActif) return fermerOutil();
-    aller(b.dataset.aller);
+    const cible = b.dataset.aller;
+    // Toucher l'onglet où l'on est déjà = revenir à sa page principale
+    if (cible === etat.vue) {
+      if (cible === "creer" && outilActif) return fermerOutil();
+      if (cible === "avis" && histoOuvert) return fermerHistorique();
+      return window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    aller(cible);
   };
 }
+$("#cloche").onclick = () => aller(etat.vue === "activite" ? etat.vuePrecedente || "avis" : "activite");
+$("#retour-activite").onclick = () => aller(etat.vuePrecedente || "avis");
 
-for (const groupe of $$(".segments")) {
-  for (const b of $$("button", groupe)) {
-    b.onclick = () => {
-      $$("button", groupe).forEach((x) => x.classList.toggle("actif", x === b));
-      const vue = groupe.closest(".vue");
-      for (const s of $$(".seg", vue)) s.hidden = s.dataset.segContenu !== b.dataset.seg;
-      if (b.dataset.seg === "historique") chargerHistorique(true);
-      if (b.dataset.seg === "stats") chargerStats();
-    };
-  }
+// Sous-pages (historique, outils de Créer) : glisser depuis le bord gauche pour revenir
+function glisserPourRevenir(el, fermer) {
+  let x0 = null, y0 = 0;
+  el.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    x0 = t.clientX < 28 ? t.clientX : null;
+    y0 = t.clientY;
+  }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (x0 === null) return;
+    const t = e.changedTouches[0];
+    if (t.clientX - x0 > 70 && Math.abs(t.clientY - y0) < 60) fermer();
+    x0 = null;
+  }, { passive: true });
 }
+function animer(el, classe) {
+  el.classList.remove("entre", "revient");
+  void el.offsetWidth;
+  el.classList.add(classe);
+}
+window.addEventListener("popstate", (e) => {
+  if (histoOuvert && !e.state?.page) fermerHistorique(true);
+  if (outilActif && !e.state?.outil) fermerOutil(true);
+});
+
+// ---------- Historique (sous-page de Avis) ----------
+let histoOuvert = false;
+function ouvrirHistorique() {
+  histoOuvert = true;
+  $("#avis-accueil").hidden = true;
+  const page = $("#page-historique");
+  page.hidden = false;
+  animer(page, "entre");
+  if (!history.state?.page) history.pushState({ page: "historique" }, "", location.hash);
+  window.scrollTo({ top: 0 });
+  chargerHistorique(true);
+}
+function fermerHistorique(depuisHistorique = false) {
+  if (!histoOuvert) return;
+  histoOuvert = false;
+  $("#page-historique").hidden = true;
+  const acc = $("#avis-accueil");
+  acc.hidden = false;
+  animer(acc, "revient");
+  if (!depuisHistorique && history.state?.page) history.back();
+  window.scrollTo({ top: 0 });
+}
+$("#ouvrir-historique").onclick = ouvrirHistorique;
+$("#retour-historique").onclick = () => fermerHistorique();
+glisserPourRevenir($("#page-historique"), () => fermerHistorique());
 
 // ---------- Feuille de détail ----------
 function ouvrirFeuille(html) {
@@ -373,7 +423,7 @@ function brancherTempsReel() {
   canal = sb.channel("meute")
     .on("postgres_changes", { event: "*", schema: "public", table: "avis_negatifs" }, (p) => {
       bientot("avis", chargerAvis);
-      if ($('[data-seg="historique"].actif')) bientot("histo", () => chargerHistorique(true));
+      if (histoOuvert) bientot("histo", () => chargerHistorique(true));
       // L'avis ouvert vient d'être traité par quelqu'un d'autre
       const n = p.new;
       if (etat.feuille?.type === "avis" && n?.review_id === etat.feuille.id && n.status !== "pending" && n.status !== "en_cours" && !etat.feuille.parMoi) {
@@ -382,7 +432,7 @@ function brancherTempsReel() {
       }
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "app_avis_auto" }, () => {
-      if ($('[data-seg="historique"].actif')) bientot("histo", () => chargerHistorique(true));
+      if (histoOuvert) bientot("histo", () => chargerHistorique(true));
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "insta_commentaires" }, (p) => {
       bientot("com", chargerCommentaires);
@@ -411,7 +461,7 @@ document.addEventListener("visibilitychange", () => {
 function majBadges() {
   const nbAvis = etat.avis.length;
   const nbCom = etat.commentaires.length;
-  $("#cpt-avis").textContent = nbAvis || "";
+  $("#sous-avis").textContent = nbAvis ? `${nbAvis} à traiter` : "Tout est à jour";
   $("#cpt-com").textContent = nbCom || "";
   $("#badge-avis").textContent = nbAvis;
   $("#badge-avis").hidden = !nbAvis;
@@ -534,9 +584,9 @@ async function ouvrirAvis(id) {
 
 // ---------- Historique ----------
 const PAGE = 40;
-for (const b of $$("#filtre-type .puce")) {
+for (const b of $$("#filtre-type button")) {
   b.onclick = () => {
-    $$("#filtre-type .puce").forEach((x) => x.classList.toggle("actif", x === b));
+    $$("#filtre-type button").forEach((x) => x.classList.toggle("actif", x === b));
     etat.histo.type = b.dataset.v;
     chargerHistorique(true);
   };
@@ -622,9 +672,11 @@ const jourParis = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Euro
 let listePreparee = false;
 async function chargerRappels() {
   const jour = jourParis();
-  $("#titre-jour").textContent = "À poster · " + new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  const date = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Paris" });
+  $("#date-jour").textContent = date.charAt(0).toUpperCase() + date.slice(1);
   const { data } = await sb.from("insta_rappels").select("*").eq("jour", jour).order("ordre");
   const zone = $("#liste-rappels");
+  $("#progres-jour").textContent = data?.length ? `${data.filter((l) => l.fait).length}/${data.length}` : "";
   if (!data?.length) {
     // La liste se crée d'après le planning édito : on la demande si le bot ne l'a pas encore faite
     if (!listePreparee) {
@@ -760,13 +812,11 @@ for (const b of $$("[data-outil]")) b.onclick = () => ouvrirOutil(b.dataset.outi
 
 function ouvrirOutil(outil) {
   outilActif = outil;
-  $("#vue-insta").classList.add("en-outil");
+  $("#vue-creer").classList.add("en-outil");
   $("#creer-accueil").hidden = true;
   const page = $("#page-outil");
   page.hidden = false;
-  page.classList.remove("entre", "sort");
-  void page.offsetWidth;
-  page.classList.add("entre");
+  animer(page, "entre");
   if (!history.state?.outil) history.pushState({ outil }, "", location.hash);
   window.scrollTo({ top: 0 });
   rendreOutil();
@@ -775,36 +825,18 @@ function ouvrirOutil(outil) {
 function fermerOutil(depuisHistorique = false) {
   if (!outilActif) return;
   outilActif = null;
-  $("#vue-insta").classList.remove("en-outil");
+  $("#vue-creer").classList.remove("en-outil");
   $("#page-outil").hidden = true;
   $("#page-outil").innerHTML = "";
   const acc = $("#creer-accueil");
   acc.hidden = false;
-  acc.classList.remove("revient");
-  void acc.offsetWidth;
-  acc.classList.add("revient");
+  animer(acc, "revient");
   majEtatsOutils();
   if (!depuisHistorique && history.state?.outil) history.back();
   window.scrollTo({ top: 0 });
 }
-window.addEventListener("popstate", () => outilActif && fermerOutil(true));
 
-// Glisser depuis le bord gauche pour revenir, comme une vraie page
-{
-  let x0 = null, y0 = 0;
-  const page = $("#page-outil");
-  page.addEventListener("touchstart", (e) => {
-    const t = e.touches[0];
-    x0 = t.clientX < 28 ? t.clientX : null;
-    y0 = t.clientY;
-  }, { passive: true });
-  page.addEventListener("touchend", (e) => {
-    if (x0 === null) return;
-    const t = e.changedTouches[0];
-    if (t.clientX - x0 > 70 && Math.abs(t.clientY - y0) < 60) fermerOutil();
-    x0 = null;
-  }, { passive: true });
-}
+glisserPourRevenir($("#page-outil"), () => fermerOutil());
 
 const compteCourant = () => etat.comptes.find((x) => x.slug === etat.compteChoisi) ?? etat.comptes[0];
 const RENDUS = { legende: pageLegende, reel: pageInspi, post: pageInspi, story: pageStories, planning: pagePlanning };
@@ -879,6 +911,7 @@ function majEtatsOutils() {
     else if (rs.some((r) => r.fini && !r.vu && !r.erreur)) el.innerHTML = `<span class="pret">Prêt</span>`;
     else el.innerHTML = "";
   }
+  $("#badge-creer").hidden = !Object.values(resultats).some((r) => r.fini && !r.vu && !r.erreur);
 }
 
 function chargementCartes(texte, n = 3) {
@@ -1216,9 +1249,9 @@ const COULEURS = { "chien-fou": "#141414", "chien-jaune": "#b08a3e", "chat-vert"
 const sombreActif = () => document.documentElement.dataset.theme === "sombre";
 const couleur = (s) => (s === "chien-fou" && sombreActif() ? "#efe7da" : COULEURS[s] ?? "#8a8174");
 let periode = 7;
-for (const b of $$("#choix-periode .puce")) {
+for (const b of $$("#choix-periode button")) {
   b.onclick = () => {
-    $$("#choix-periode .puce").forEach((x) => x.classList.toggle("actif", x === b));
+    $$("#choix-periode button").forEach((x) => x.classList.toggle("actif", x === b));
     periode = Number(b.dataset.jours);
     afficherChiffres();
   };
@@ -1349,7 +1382,7 @@ function ligneStat(emoji, morceau) {
   const seulEvol = /^[+\-−]\s?\d[\d\s,.]*\s?%$/.test(detail.trim());
   return `<div class="stat-ligne"><span class="stat-ico">${emoji}</span>
     <span class="stat-libelle">${esc(libelle)}${detail && !seulEvol ? `<small>${esc(detail)}</small>` : ""}</span>
-    <span class="stat-valeur">${esc(valeur)}${detail ? puceEvol(detail) : ""}</span></div>`;
+    <span class="stat-valeur${valeur.length > 12 ? " long" : ""}">${esc(valeur)}${detail ? puceEvol(detail) : ""}</span></div>`;
 }
 
 function rendreAnalyse(corps) {
@@ -1481,7 +1514,7 @@ async function chargerActivite(silencieux = false) {
   const zone = $("#liste-activite");
   if (!items.length) return (zone.innerHTML = vide("Ici s'affiche tout ce qui se passe : avis, réponses auto, commentaires, erreurs."));
   zone.innerHTML = items.map((f) => `
-    <button class="carte evt" data-onglet="${esc(f.onglet)}">
+    <button class="carte evt" data-onglet="${esc(f.type === "info" && /stats/i.test(f.titre) ? "stats" : f.onglet)}">
       <span class="evt-ico">${ICONES[f.type] ?? "🐾"}</span>
       <span><span class="evt-titre">${esc(f.titre.replace(/^\p{Extended_Pictographic}️?\s*/u, ""))}</span>
       <span class="meta"> · ${ilYa(f.created_at)}</span>
@@ -1489,7 +1522,8 @@ async function chargerActivite(silencieux = false) {
     </button>`).join("");
   for (const b of $$("[data-onglet]", zone)) b.onclick = (e) => {
     if (e.target.closest("a")) return;
-    if (VUES.includes(b.dataset.onglet) && b.dataset.onglet !== "activite") aller(b.dataset.onglet);
+    const cible = b.dataset.onglet;
+    if (VUES.includes(cible) && cible !== "activite") aller(cible);
   };
 }
 
@@ -1572,6 +1606,7 @@ $("#form-nom").onsubmit = async (e) => {
   if (error) return toast(error.message, true);
   etat.moi.prenom = prenom;
   $("#prenom").textContent = prenom;
+  $("#initiale").textContent = prenom.charAt(0).toUpperCase();
   toast("C'est noté ✅");
 };
 

@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600;6..96,700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="app.css?v=6">
+  <link rel="stylesheet" href="app.css?v=7">
 </head>
 <body>
   <!-- Écran d'installation (Safari, hors écran d'accueil) -->
@@ -85,24 +85,37 @@
   <!-- Application -->
   <div id="app" hidden>
     <header class="entete">
-      <img src="icons/logo.png" alt="La Meute Gourmande" class="logo-entete">
       <span class="pastille-sync" id="sync" title="Synchronisé"></span>
+      <img src="icons/logo.png" alt="La Meute Gourmande" class="logo-entete">
+      <button class="cloche" id="cloche" aria-label="Activité">
+        <svg viewBox="0 0 24 24"><path d="M6 10a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6H4c.5-.5 2-2 2-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 19.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+        <span class="badge point" id="badge-activite" hidden></span>
+      </button>
     </header>
 
     <main id="vues">
       <!-- AVIS -->
       <section class="vue" id="vue-avis" data-vue="avis">
-        <div class="segments" data-groupe="avis">
-          <button class="actif" data-seg="atraiter">À traiter <span class="compteur" id="cpt-avis"></span></button>
-          <button data-seg="historique">Historique</button>
+        <div id="avis-accueil">
+          <header class="tete-vue"><h1>Avis</h1><p class="sous" id="sous-avis"></p></header>
+          <div id="liste-avis" class="liste"></div>
+          <h3 class="titre-groupe">Déjà traités</h3>
+          <div class="groupe">
+            <button class="ligne-outil" id="ouvrir-historique">
+              <span class="lo-icone">🗂</span>
+              <span class="lo-texte"><b>Historique des réponses</b><small>Réponses auto et à la main, avec le lien Google</small></span>
+              <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
         </div>
-        <div class="seg" data-seg-contenu="atraiter"><div id="liste-avis" class="liste"></div></div>
-        <div class="seg" data-seg-contenu="historique" hidden>
+        <div id="page-historique" class="page-outil" hidden>
+          <div class="retour-barre"><button class="retour" id="retour-historique"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Avis</button></div>
+          <header class="page-tete"><h2><span class="page-icone">🗂</span>Historique</h2><p class="sous">Toutes les réponses publiées, les plus récentes d'abord.</p></header>
           <div class="filtres">
-            <div class="puces" id="filtre-type">
-              <button class="puce actif" data-v="tous">Tous</button>
-              <button class="puce" data-v="auto">Réponses auto</button>
-              <button class="puce" data-v="main">À la main</button>
+            <div class="onglets-mini trois" id="filtre-type">
+              <button class="actif" data-v="tous">Tout</button>
+              <button data-v="auto">Auto</button>
+              <button data-v="main">À la main</button>
             </div>
             <select id="filtre-resto"><option value="">Tous les restos</option></select>
           </div>
@@ -113,145 +126,162 @@
 
       <!-- INSTA -->
       <section class="vue" id="vue-insta" data-vue="insta" hidden>
-        <div class="segments defilant" data-groupe="insta">
-          <button class="actif" data-seg="jour">Aujourd'hui</button>
-          <button data-seg="commentaires">Commentaires <span class="compteur" id="cpt-com"></span></button>
-          <button data-seg="creer">Créer</button>
-          <button data-seg="stats">Stats</button>
-        </div>
+        <header class="tete-vue"><h1>Insta</h1><p class="sous" id="date-jour"></p></header>
 
-        <div class="seg" data-seg-contenu="jour">
-          <div class="avis-tete"><h3 class="titre-bloc" id="titre-jour">À poster aujourd'hui</h3><button class="bouton discret petit" id="verif-insta">Vérifier sur Insta</button></div>
-          <p class="sous" style="margin:-4px 2px 12px">Coché tout seul quand la publi est vue sur Insta (vérif toutes les heures).</p>
-          <div id="liste-rappels" class="liste"></div>
+        <div class="tete-section">
+          <h3>À poster aujourd'hui <span class="compteur doux" id="progres-jour"></span></h3>
+          <button class="lien-action" id="verif-insta">Vérifier</button>
         </div>
+        <div id="liste-rappels" class="liste"></div>
+        <p class="note">Ça se coche tout seul quand la publi est vue sur Insta (vérif toutes les heures).</p>
 
-        <div class="seg" data-seg-contenu="commentaires" hidden>
-          <div class="rangee fin"><button class="bouton discret petit" id="scan-com">Vérifier sur Insta</button></div>
-          <div id="liste-com" class="liste"></div>
+        <div class="tete-section">
+          <h3>Commentaires sans réponse <span class="compteur" id="cpt-com"></span></h3>
+          <button class="lien-action" id="scan-com">Vérifier</button>
         </div>
+        <div id="liste-com" class="liste"></div>
+      </section>
 
-        <div class="seg" data-seg-contenu="creer" hidden>
-          <div id="creer-accueil" class="creer-accueil">
-            <button class="outil-vedette" data-outil="legende">
-              <span class="ov-icone">✍️</span>
-              <span class="ov-texte"><b>Écrire une légende</b><small>À partir d'une photo ou d'une vidéo</small></span>
-              <span class="ov-etat" data-etat="legende"></span>
+      <!-- CRÉER -->
+      <section class="vue" id="vue-creer" data-vue="creer" hidden>
+        <header class="tete-vue"><h1>Créer</h1><p class="sous">Légendes, idées et planning pour les comptes Insta.</p></header>
+        <div id="creer-accueil" class="creer-accueil">
+          <button class="outil-vedette" data-outil="legende">
+            <span class="ov-icone">✍️</span>
+            <span class="ov-texte"><b>Écrire une légende</b><small>À partir d'une photo ou d'une vidéo</small></span>
+            <span class="ov-etat" data-etat="legende"></span>
+            <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+
+          <h3 class="titre-groupe">Trouver des idées</h3>
+          <div class="groupe">
+            <button class="ligne-outil" data-outil="reel">
+              <span class="lo-icone">🎬</span>
+              <span class="lo-texte"><b>Réels qui marchent</b><small>Ce qui cartonne chez les restos du même style</small></span>
+              <span class="ov-etat" data-etat="reel"></span>
               <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
-
-            <h3 class="titre-groupe">Trouver des idées</h3>
-            <div class="groupe">
-              <button class="ligne-outil" data-outil="reel">
-                <span class="lo-icone">🎬</span>
-                <span class="lo-texte"><b>Réels qui marchent</b><small>Ce qui cartonne chez les restos du même style</small></span>
-                <span class="ov-etat" data-etat="reel"></span>
-                <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </button>
-              <button class="ligne-outil" data-outil="post">
-                <span class="lo-icone">🖼</span>
-                <span class="lo-texte"><b>Posts qui marchent</b><small>Photos et carrousels qui ont fait le plein</small></span>
-                <span class="ov-etat" data-etat="post"></span>
-                <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </button>
-              <button class="ligne-outil" data-outil="story">
-                <span class="lo-icone">📱</span>
-                <span class="lo-texte"><b>Stories</b><small>Une séquence prête à filmer</small></span>
-                <span class="ov-etat" data-etat="story"></span>
-                <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </button>
-            </div>
-
-            <h3 class="titre-groupe">Organiser</h3>
-            <div class="groupe">
-              <button class="ligne-outil" data-outil="planning">
-                <span class="lo-icone">📅</span>
-                <span class="lo-texte"><b>Planning de la semaine</b><small>Une idée par créneau, tous les comptes</small></span>
-                <span class="ov-etat" data-etat="planning"></span>
-                <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </button>
-            </div>
+            <button class="ligne-outil" data-outil="post">
+              <span class="lo-icone">🖼</span>
+              <span class="lo-texte"><b>Posts qui marchent</b><small>Photos et carrousels qui ont fait le plein</small></span>
+              <span class="ov-etat" data-etat="post"></span>
+              <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button class="ligne-outil" data-outil="story">
+              <span class="lo-icone">📱</span>
+              <span class="lo-texte"><b>Stories</b><small>Une séquence prête à filmer</small></span>
+              <span class="ov-etat" data-etat="story"></span>
+              <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
           </div>
-          <div id="page-outil" class="page-outil" hidden></div>
+
+          <h3 class="titre-groupe">Organiser</h3>
+          <div class="groupe">
+            <button class="ligne-outil" data-outil="planning">
+              <span class="lo-icone">📅</span>
+              <span class="lo-texte"><b>Planning de la semaine</b><small>Une idée par créneau, tous les comptes</small></span>
+              <span class="ov-etat" data-etat="planning"></span>
+              <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
         </div>
+        <div id="page-outil" class="page-outil" hidden></div>
+      </section>
 
-        <div class="seg" data-seg-contenu="stats" hidden>
-          <div class="puces" id="choix-compte-stats"></div>
-          <div class="puces" id="choix-periode">
-            <button class="puce actif" data-jours="7">7 jours</button>
-            <button class="puce" data-jours="14">14 jours</button>
-            <button class="puce" data-jours="30">30 jours</button>
-          </div>
-          <div id="zone-chiffres"></div>
-          <div id="zone-stats"></div>
-          <div class="carte">
-            <h3 class="titre-carte">Abonnés · 90 jours</h3>
-            <div id="graphe-abonnes" class="graphe"></div>
-          </div>
+      <!-- STATS -->
+      <section class="vue" id="vue-stats" data-vue="stats" hidden>
+        <header class="tete-vue"><h1>Stats</h1><p class="sous">Les chiffres Insta de chaque compte.</p></header>
+        <div class="puces defile" id="choix-compte-stats"></div>
+        <div class="onglets-mini trois" id="choix-periode">
+          <button class="actif" data-jours="7">7 jours</button>
+          <button data-jours="14">14 jours</button>
+          <button data-jours="30">30 jours</button>
+        </div>
+        <div id="zone-chiffres"></div>
+        <div id="zone-stats"></div>
+        <div class="carte">
+          <h3 class="titre-carte">Abonnés · 90 jours</h3>
+          <div id="graphe-abonnes" class="graphe"></div>
         </div>
       </section>
 
-      <!-- ACTIVITÉ -->
+      <!-- ACTIVITÉ (cloche en haut) -->
       <section class="vue" id="vue-activite" data-vue="activite" hidden>
+        <div class="retour-barre"><button class="retour" id="retour-activite"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Retour</button></div>
+        <header class="page-tete"><h2>Activité</h2><p class="sous">Tout ce qui se passe : avis, réponses auto, commentaires, erreurs.</p></header>
         <div id="liste-activite" class="liste"></div>
       </section>
 
-      <!-- RÉGLAGES -->
+      <!-- MOI -->
       <section class="vue" id="vue-reglages" data-vue="reglages" hidden>
-        <div class="carte">
-          <h3 class="titre-carte">Salut <span id="prenom"></span> 🐾</h3>
-          <p class="sous" id="email-connecte"></p>
-          <form id="form-nom" class="rangee" style="margin-top:10px">
+        <header class="tete-vue"><h1>Moi</h1></header>
+        <div class="profil">
+          <span class="profil-avatar" id="initiale"></span>
+          <div><b id="prenom"></b><span class="meta" id="email-connecte"></span></div>
+        </div>
+
+        <h3 class="titre-groupe">Ton nom</h3>
+        <div class="groupe pad">
+          <form id="form-nom" class="rangee">
             <input name="prenom" placeholder="Ton nom dans l'app" maxlength="30" required autocomplete="nickname">
-            <button class="bouton discret" type="submit">Enregistrer</button>
+            <button class="bouton discret" type="submit">OK</button>
           </form>
-          <p class="aide" style="margin:6px 0 0">C'est ce nom qu'on voit quand tu traites un avis ou coches une publi.</p>
+          <p class="aide">C'est ce nom qu'on voit quand tu traites un avis ou coches une publi.</p>
         </div>
-        <div class="carte">
-          <h3 class="titre-carte">Affichage</h3>
-          <div class="titre-section">Thème</div>
-          <div class="puces serrees" id="choix-theme">
-            <button class="puce" data-v="auto">Auto</button>
-            <button class="puce" data-v="clair">Clair</button>
-            <button class="puce" data-v="sombre">Sombre</button>
+
+        <h3 class="titre-groupe">Affichage</h3>
+        <div class="groupe">
+          <div class="ligne-reglage"><span>Thème</span>
+            <div class="onglets-mini trois" id="choix-theme">
+              <button class="puce" data-v="auto">Auto</button>
+              <button class="puce" data-v="clair">Clair</button>
+              <button class="puce" data-v="sombre">Sombre</button>
+            </div>
           </div>
-          <div class="titre-section">Taille du texte</div>
-          <div class="puces serrees" id="choix-taille">
-            <button class="puce" data-v="normal">Normale</button>
-            <button class="puce" data-v="grand">Grande</button>
+          <div class="ligne-reglage"><span>Taille du texte</span>
+            <div class="onglets-mini" id="choix-taille">
+              <button class="puce" data-v="normal">Normale</button>
+              <button class="puce" data-v="grand">Grande</button>
+            </div>
           </div>
-          <div class="titre-section">Onglet à l'ouverture</div>
-          <div class="puces serrees" id="choix-demarrage">
-            <button class="puce" data-v="avis">Avis</button>
-            <button class="puce" data-v="insta">Insta</button>
-            <button class="puce" data-v="activite">Activité</button>
+          <div class="ligne-reglage"><span>À l'ouverture</span>
+            <div class="onglets-mini quatre" id="choix-demarrage">
+              <button class="puce" data-v="avis">Avis</button>
+              <button class="puce" data-v="insta">Insta</button>
+              <button class="puce" data-v="creer">Créer</button>
+              <button class="puce" data-v="stats">Stats</button>
+            </div>
           </div>
         </div>
-        <div class="carte">
-          <h3 class="titre-carte">Notifications</h3>
-          <p class="sous" id="etat-notifs"></p>
+
+        <h3 class="titre-groupe">Notifications</h3>
+        <div class="groupe pad">
+          <p class="sous" id="etat-notifs" style="margin-top:0"></p>
           <div class="rangee">
             <button class="bouton" id="activer-notifs">Activer les notifications</button>
             <button class="bouton discret" id="tester-notifs" hidden>Envoyer un test</button>
           </div>
           <div id="types-notifs" style="margin-top:8px"></div>
         </div>
-        <div class="carte">
-          <h3 class="titre-carte">Mot de passe</h3>
+
+        <h3 class="titre-groupe">Mot de passe</h3>
+        <div class="groupe pad">
           <form id="form-changer-mdp" class="rangee">
             <input type="password" name="password" placeholder="Nouveau mot de passe" minlength="8" required autocomplete="new-password">
             <button class="bouton discret" type="submit">Changer</button>
           </form>
         </div>
-        <button class="bouton discret plein-large" id="deconnexion">Se déconnecter</button>
-        <p class="version">La Meute · v2.4</p>
+
+        <button class="bouton danger plein-large" id="deconnexion" style="margin-top:22px">Se déconnecter</button>
+        <p class="version">La Meute · v2.5</p>
       </section>
     </main>
 
     <nav class="barre" id="barre">
       <button data-aller="avis" class="actif"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Avis<span class="badge" id="badge-avis" hidden></span></button>
       <button data-aller="insta"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17.2" cy="6.8" r="1.1" fill="currentColor"/></svg>Insta<span class="badge" id="badge-insta" hidden></span></button>
-      <button data-aller="activite"><svg viewBox="0 0 24 24"><path d="M6 10a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6H4c.5-.5 2-2 2-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 19.5a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Activité<span class="badge point" id="badge-activite" hidden></span></button>
+      <button data-aller="creer"><svg viewBox="0 0 24 24"><path d="M12 3.5l1.9 4.6 4.6 1.9-4.6 1.9L12 16.5l-1.9-4.6L5.5 10l4.6-1.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M18.5 15.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z" fill="currentColor"/></svg>Créer<span class="badge point" id="badge-creer" hidden></span></button>
+      <button data-aller="stats"><svg viewBox="0 0 24 24"><path d="M5 20V12M10 20V6M15 20v-9M20 20V9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>Stats</button>
       <button data-aller="reglages"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4.5 20c1.2-3.6 4-5.3 7.5-5.3s6.3 1.7 7.5 5.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Moi</button>
     </nav>
   </div>
@@ -268,6 +298,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>
