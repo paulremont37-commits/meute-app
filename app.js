@@ -1006,7 +1006,8 @@ function carteInspi(x, i, format) {
       </div>
     </div>
     ${x.pourquoi ? `<div class="inspi-pourquoi"><span class="inspi-label">Pourquoi ça marche</span>${esc(x.pourquoi)}</div>` : ""}
-    ${x.idee ? `<div class="inspi-idee"><div class="inspi-idee-tete"><span class="inspi-label">💡 À refaire chez nous</span><span class="rangee"><button class="mini-copier" data-copier="${i}">Copier</button><button class="mini-garder" data-garder="${i}">⭐ Garder</button></span></div><p>${esc(x.idee)}</p></div>` : ""}
+    ${x.idee ? `<div class="inspi-idee"><span class="inspi-label">💡 À refaire chez nous</span><p>${esc(x.idee)}</p>
+      <div class="inspi-idee-actions"><button class="mini-garder" data-copier="${i}">Copier</button><button class="mini-garder" data-garder="${i}">⭐ Garder</button></div></div>` : ""}
     <a class="bouton discret petit plein-large inspi-voir" href="${url}" target="_blank" rel="noopener">Voir sur Insta ↗</a>
   </article>`;
 }

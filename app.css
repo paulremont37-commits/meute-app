@@ -577,3 +577,6 @@ a.ligne-outil { text-decoration: none; color: inherit; }
 .dates-precises label { min-width: 0; }
 .dates-precises input { min-width: 0; width: 100%; -webkit-appearance: none; }
 .toast { width: max-content; }
+.inspi-idee .inspi-label { color: var(--or); margin-bottom: 4px; }
+.inspi-idee-actions { display: flex; gap: 8px; margin-top: 10px; }
+.inspi-idee-actions .mini-garder { white-space: nowrap; padding: 6px 12px; font-size: 12.5px; }
