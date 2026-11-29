@@ -144,7 +144,14 @@ function montrer(id) {
 
 async function demarrer() {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
+    // Nouvelle version installée : on recharge une fois pour l'afficher
+    let recharge = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (recharge) return;
+      recharge = true;
+      location.reload();
+    });
     navigator.serviceWorker.addEventListener("message", (e) => {
       if (e.data?.type === "aller") aller(new URL(e.data.url).hash.slice(1) || "avis");
     });
@@ -389,6 +396,7 @@ function brancherTempsReel() {
 
 // Retour dans l'app : on remet tout à jour (iOS coupe la connexion en arrière-plan)
 document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
   if (document.visibilityState === "visible" && etat.session) {
     toutRafraichir();
     if (canal?.state !== "joined") brancherTempsReel();
@@ -955,7 +963,7 @@ async function afficherChiffres() {
       ${m.image ? `<img src="${esc(m.image)}" alt="" loading="lazy">` : `<span class="vignette">${m.type === "Réel" ? "🎬" : "🖼"}</span>`}
       <span><b>${esc(m.type)}</b> · ${dateCourte(m.timestamp)} · <b>${n(m.vues ?? m.portee)}</b> ${m.vues != null ? "vues" : "comptes touchés"}
       <span class="chiffres" style="display:block">❤️ ${n(m.likes)} · 💬 ${n(m.comments)} · 🔁 ${n(m.partages)} · 🔖 ${n(m.enregistrements)}</span>
-      <span class="meta" style="display:block">${esc((m.caption || "").replace(/\s+/g, " ").slice(0, 70))}</span></span></a>`).join("") : `<p class="sous">Aucune publication sur la période.</p>`}
+      <span class="meta" style="display:block">${esc((m.caption || "").normalize("NFKC").replace(/\s+/g, " ").slice(0, 70))}</span></span></a>`).join("") : `<p class="sous">Aucune publication sur la période.</p>`}
   </div>`;
 }
 

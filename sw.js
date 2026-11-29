@@ -1,5 +1,5 @@
 // Service worker de l'app La Meute : cache de l'appli + notifications
-const VERSION = "meute-v4";
+const VERSION = "meute-v5";
 const COQUILLE = ["./", "./index.html", "./app.css", "./app.js", "./manifest.webmanifest", "./icons/logo.png", "./icons/logo-beige.png", "./icons/patte.svg", "./icons/apple-touch-icon.png", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -17,7 +17,8 @@ self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache : on redemande toujours au serveur s'il y a une nouvelle version (GitHub Pages garde 10 min en cache sinon)
+    fetch(e.request, { cache: "no-cache" })
       .then((r) => {
         const copie = r.clone();
         caches.open(VERSION).then((c) => c.put(e.request, copie));
