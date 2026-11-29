@@ -236,3 +236,6 @@ a.ligne-top { text-decoration: none; }
 .interrupteur input:checked + span { background: var(--encre); border-color: var(--encre); }
 .interrupteur input:checked + span::after { transform: translateX(20px); background: var(--beige); }
 .puces.serrees { margin: 8px 0 0; }
+.carte.cliquable { cursor: pointer; }
+.carte.cliquable:active { transform: scale(.99); }
+.lien-avis { margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--doux); text-align: right; }

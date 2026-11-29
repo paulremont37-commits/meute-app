@@ -580,13 +580,23 @@ async function chargerHistorique(reset) {
   zone.innerHTML = histoItems.map((h) => {
     const rep = h.genre === "auto" ? h.reponse : (h.reponse_publiee ?? (h.status === "done" ? h.draft : null));
     const qui = h.genre === "auto" ? "Réponse auto" : h.status === "skipped" ? `Pas de réponse${h.traite_par ? ` · ${h.traite_par}` : ""}` : `Répondu${h.traite_par ? ` par ${h.traite_par}` : ""}`;
-    return `<div class="carte">
+    return `<div class="carte${h.reply_url ? " cliquable" : ""}"${h.reply_url ? ` data-lien="${esc(h.reply_url)}"` : ""}>
       <div class="avis-tete"><span class="resto">${esc(h.restaurant)}</span><span class="etoiles">${etoiles(h.stars)}</span></div>
       <div class="meta">${esc(h.author ?? "")} · avis du ${dateCourte(h.created)}</div>
-      ${h.comment ? `<p class="repli" onclick="this.classList.toggle('ouvert')">${esc(h.comment)}</p>` : ""}
+      ${h.comment ? `<p class="repli">${esc(h.comment)}</p>` : ""}
       <div class="reponse"><span class="meta">${esc(qui)} · ${dateCourte(h.quand)}</span>${rep ? esc(rep) : "<i>—</i>"}</div>
+      ${h.reply_url ? `<div class="lien-avis">Voir l'avis sur Google ↗</div>` : ""}
     </div>`;
   }).join("");
+  for (const c of $$("[data-lien]", zone)) {
+    c.onclick = (e) => {
+      // Toucher le texte de l'avis le déplie ; ailleurs, on ouvre l'avis sur Google
+      const repli = e.target.closest(".repli");
+      if (repli && !repli.classList.contains("ouvert")) return repli.classList.add("ouvert");
+      window.open(c.dataset.lien, "_blank", "noopener");
+    };
+  }
+  for (const r of $$(".carte:not([data-lien]) .repli", zone)) r.onclick = () => r.classList.toggle("ouvert");
 }
 
 // =====================================================================
