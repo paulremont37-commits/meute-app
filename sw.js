@@ -1,5 +1,5 @@
 // Service worker de l'app La Meute : cache de l'appli + notifications
-const VERSION = "meute-v7";
+const VERSION = "meute-v8";
 const COQUILLE = ["./", "./index.html", "./app.css", "./app.js", "./manifest.webmanifest", "./icons/logo.png", "./icons/logo-beige.png", "./icons/patte.svg", "./icons/apple-touch-icon.png", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {

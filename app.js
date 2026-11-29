@@ -265,7 +265,7 @@ async function entrer(session) {
 }
 
 // ---------- Navigation ----------
-const VUES = ["avis", "insta", "creer", "stats", "activite", "reglages"];
+const VUES = ["avis", "insta", "creer", "listes", "stats", "activite", "reglages"];
 function aller(vue) {
   if (!VUES.includes(vue)) vue = "avis";
   if (vue === "activite" && etat.vue && etat.vue !== "activite") etat.vuePrecedente = etat.vue;
@@ -282,6 +282,7 @@ function aller(vue) {
     chargerActivite();
   }
   if (vue === "stats") chargerStats();
+  if (vue === "listes") chargerListes();
   if (vue === "reglages") {
     majNotifs();
     dessinerTypesNotifs();
@@ -294,6 +295,7 @@ for (const b of $$("#barre button")) {
     if (cible === etat.vue) {
       if (cible === "creer" && outilActif) return fermerOutil();
       if (cible === "avis" && histoOuvert) return fermerHistorique();
+      if (cible === "listes" && listesEtat.ouverte) return fermerListe();
       return window.scrollTo({ top: 0, behavior: "smooth" });
     }
     aller(cible);
@@ -325,6 +327,7 @@ function animer(el, classe) {
 window.addEventListener("popstate", (e) => {
   if (histoOuvert && !e.state?.page) fermerHistorique(true);
   if (outilActif && !e.state?.outil) fermerOutil(true);
+  if (listesEtat.ouverte && !e.state?.liste) fermerListe(true);
 });
 
 // ---------- Historique (sous-page de Avis) ----------
@@ -409,6 +412,7 @@ function toutRafraichir() {
   chargerCommentaires();
   chargerRappels();
   chargerActivite(true);
+  chargerListes();
 }
 
 // ---------- Temps réel ----------
@@ -442,6 +446,8 @@ function brancherTempsReel() {
         toast("Ce commentaire vient d'être traité ✅");
       }
     })
+    .on("postgres_changes", { event: "*", schema: "public", table: "app_listes" }, () => bientot("listes", chargerListes))
+    .on("postgres_changes", { event: "*", schema: "public", table: "app_taches" }, () => bientot("listes", chargerListes))
     .on("postgres_changes", { event: "*", schema: "public", table: "insta_rappels" }, () => bientot("rappels", chargerRappels))
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "app_fil" }, () => bientot("fil", () => chargerActivite(etat.vue !== "activite")))
     .subscribe((statut) => {
@@ -1632,6 +1638,7 @@ const TYPES_NOTIFS = [
   ["commentaire", "Commentaires Insta", "sans réponse"],
   ["rappel", "À poster aujourd'hui", "à 10 h et à 16 h s'il reste des publis"],
   ["info", "Infos", "stats de la semaine prêtes, Gemini saturé…"],
+  ["todo", "Listes", "rappels des tâches à 9 h 30, 12 h 30, 15 h 30, 18 h 30, ou à l'heure choisie"],
   ["erreur", "Erreurs", "publication ratée, connexion Insta à refaire…"],
 ];
 function dessinerTypesNotifs() {
@@ -1667,3 +1674,398 @@ $("#deconnexion").onclick = async () => {
 };
 
 demarrer();
+
+// =====================================================================
+// LISTES (to-do)
+// =====================================================================
+const EMOJIS_LISTE = ["📝", "📸", "🎬", "🛒", "💡", "📅", "🍽️", "⭐", "🔥", "📦"];
+const listesEtat = { listes: [], taches: [], prenoms: new Map(), ouverte: null, cochesSession: new Set(), voirTerminees: false, charge: false };
+const aujourdhuiParis = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+const decalerJour = (iso, n) => {
+  const d = new Date(iso + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const moiEmail = () => (etat.moi?.email ?? "").toLowerCase();
+const estAMoi = (l) => String(l.proprietaire).toLowerCase() === moiEmail();
+
+async function chargerListes() {
+  const [{ data: listes }, { data: taches }, { data: membres }] = await Promise.all([
+    sb.from("app_listes").select("*").order("created_at"),
+    sb.from("app_taches").select("*").order("ordre"),
+    listesEtat.prenoms.size ? Promise.resolve({ data: null }) : sb.from("app_membres").select("email,prenom"),
+  ]);
+  if (membres) listesEtat.prenoms = new Map(membres.map((m) => [String(m.email).toLowerCase(), m.prenom]));
+  listesEtat.listes = listes ?? [];
+  listesEtat.taches = taches ?? [];
+  listesEtat.charge = true;
+  if (listesEtat.ouverte && !listesEtat.listes.some((l) => l.id === listesEtat.ouverte)) {
+    fermerListe();
+    toast("Cette liste a été supprimée.");
+  }
+  dessinerListes();
+  if (listesEtat.ouverte) dessinerListe();
+}
+
+const tachesDe = (id) => listesEtat.taches.filter((t) => t.liste_id === id);
+const aFaireDuJour = () => {
+  const j = aujourdhuiParis();
+  return listesEtat.taches.filter((t) => !t.fait && t.echeance && t.echeance <= j);
+};
+
+function libelleDate(t) {
+  if (!t.echeance) return null;
+  const j = aujourdhuiParis();
+  const h = t.heure ? ` · ${t.heure.slice(0, 5).replace(":", " h ")}` : "";
+  let txt;
+  if (t.echeance === j) txt = "Aujourd'hui";
+  else if (t.echeance === decalerJour(j, 1)) txt = "Demain";
+  else if (t.echeance === decalerJour(j, -1)) txt = "Hier";
+  else {
+    txt = new Date(t.echeance + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+    txt = txt.charAt(0).toUpperCase() + txt.slice(1);
+  }
+  const etatDate = t.fait ? "" : t.echeance < j ? " retard" : t.echeance === j ? " jour" : "";
+  return `<span class="date-tache${etatDate}">${t.echeance < j && !t.fait ? "En retard · " : ""}${esc(txt + h)}</span>`;
+}
+
+// ---------- Accueil ----------
+function dessinerListes() {
+  const nbJour = aFaireDuJour().length;
+  $("#badge-listes").textContent = nbJour;
+  $("#badge-listes").hidden = !nbJour;
+  const restantes = listesEtat.taches.filter((t) => !t.fait).length;
+  $("#sous-listes").textContent = listesEtat.listes.length ? (restantes ? `${restantes} tâche${restantes > 1 ? "s" : ""} à faire` : "Tout est fait 👌") : "";
+
+  // Bloc « à faire aujourd'hui » : toutes listes confondues
+  const jour = aFaireDuJour().sort((a, b) => a.echeance.localeCompare(b.echeance) || (a.heure ?? "99").localeCompare(b.heure ?? "99"));
+  $("#bloc-jour").innerHTML = jour.length ? `
+    <div class="tete-section"><h3>Aujourd'hui <span class="compteur">${jour.length}</span></h3></div>
+    <div class="groupe">${jour.map((t) => ligneTache(t, true)).join("")}</div>` : "";
+  brancherTaches($("#bloc-jour"));
+
+  const zone = $("#liste-listes");
+  if (!listesEtat.listes.length) {
+    zone.innerHTML = `<div class="vide-listes">
+      <span>📝</span><b>Pas encore de liste</b><p>Crée autant de listes que tu veux : privées pour toi, ou partagées avec l'équipe.</p>
+      <button class="bouton" id="premiere-liste">Créer une liste</button></div>`;
+    $("#premiere-liste").onclick = nouvelleListe;
+    return;
+  }
+  const mes = listesEtat.listes;
+  zone.innerHTML = `<div class="tete-section"><h3>Mes listes</h3></div>` + mes.map((l) => {
+    const ts = tachesDe(l.id);
+    const faites = ts.filter((t) => t.fait).length;
+    const retard = ts.filter((t) => !t.fait && t.echeance && t.echeance < aujourdhuiParis()).length;
+    const pct = ts.length ? Math.round((faites / ts.length) * 100) : 0;
+    const qui = estAMoi(l) ? "" : ` · de ${esc(listesEtat.prenoms.get(String(l.proprietaire).toLowerCase()) ?? "l'équipe")}`;
+    return `<button class="carte-liste" data-liste="${l.id}">
+      <span class="cl-emoji">${esc(l.emoji || "📝")}</span>
+      <span class="cl-texte">
+        <b>${esc(l.titre)}</b>
+        <small>${l.privee ? "🔒 Privée" : "👥 Partagée"}${qui} · ${ts.length ? (faites === ts.length ? "tout est fait ✅" : `${ts.length - faites} à faire`) : "vide"}${retard ? ` · <em>${retard} en retard</em>` : ""}</small>
+        ${ts.length ? `<span class="cl-barre"><i style="width:${pct}%"></i></span>` : ""}
+      </span>
+      <svg class="chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>`;
+  }).join("");
+  for (const b of $$("[data-liste]", zone)) b.onclick = () => ouvrirListe(b.dataset.liste);
+}
+
+function ligneTache(t, avecListe = false) {
+  const l = listesEtat.listes.find((x) => x.id === t.liste_id);
+  const par = t.fait && t.fait_par && !listesEtat.cochesSession.has(t.id) ? `<span class="meta"> · fait par ${esc(t.fait_par)}</span>` : "";
+  return `<div class="tache${t.fait ? " fait" : ""}" data-tache="${t.id}">
+    <button class="case${t.fait ? " coche" : ""}" aria-label="Cocher">${t.fait ? COCHE : ""}</button>
+    <button class="tache-texte"><span class="tt">${esc(t.texte)}</span>
+      ${avecListe || libelleDate(t) || par ? `<span class="tache-meta">${avecListe && l ? `<span class="meta">${esc(l.emoji || "📝")} ${esc(l.titre)}</span>` : ""}${libelleDate(t) ?? ""}${par}</span>` : ""}
+    </button>
+  </div>`;
+}
+
+function brancherTaches(zone) {
+  for (const el of $$("[data-tache]", zone)) {
+    const id = el.dataset.tache;
+    $(".case", el).onclick = () => cocher(id);
+    $(".tache-texte", el).onclick = () => modifierTache(id);
+  }
+}
+
+async function cocher(id) {
+  const t = listesEtat.taches.find((x) => x.id === id);
+  if (!t) return;
+  const fait = !t.fait;
+  Object.assign(t, { fait, fait_par: fait ? etat.moi.prenom : null, fait_le: fait ? new Date().toISOString() : null });
+  if (fait) listesEtat.cochesSession.add(id);
+  dessinerListes();
+  if (listesEtat.ouverte) dessinerListe();
+  const { error } = await sb.from("app_taches").update({ fait, fait_par: t.fait_par, fait_le: t.fait_le }).eq("id", id);
+  if (error) {
+    toast(error.message, true);
+    chargerListes();
+  }
+}
+
+// ---------- Page d'une liste ----------
+function ouvrirListe(id) {
+  listesEtat.ouverte = id;
+  listesEtat.cochesSession.clear();
+  listesEtat.voirTerminees = false;
+  $("#listes-accueil").hidden = true;
+  const page = $("#page-liste");
+  page.hidden = false;
+  animer(page, "entre");
+  if (!history.state?.liste) history.pushState({ liste: id }, "", location.hash);
+  window.scrollTo({ top: 0 });
+  dessinerListe(true);
+}
+function fermerListe(depuisHistorique = false) {
+  if (!listesEtat.ouverte) return;
+  listesEtat.ouverte = null;
+  listesEtat.cochesSession.clear();
+  $("#page-liste").hidden = true;
+  $("#page-liste").innerHTML = "";
+  const acc = $("#listes-accueil");
+  acc.hidden = false;
+  animer(acc, "revient");
+  dessinerListes();
+  if (!depuisHistorique && history.state?.liste) history.back();
+  window.scrollTo({ top: 0 });
+}
+glisserPourRevenir($("#page-liste"), () => fermerListe());
+
+let dateNouvelle = { echeance: null, heure: null };
+function dessinerListe(premiere = false) {
+  const l = listesEtat.listes.find((x) => x.id === listesEtat.ouverte);
+  if (!l) return;
+  const page = $("#page-liste");
+  const ts = tachesDe(l.id);
+  const visibles = ts.filter((t) => !t.fait || listesEtat.cochesSession.has(t.id));
+  const terminees = ts.filter((t) => t.fait && !listesEtat.cochesSession.has(t.id));
+  const faites = ts.filter((t) => t.fait).length;
+  // On garde ce qui est en train d'être tapé si la liste se redessine (synchro)
+  const saisie = $("#nouvelle-tache", page)?.value ?? "";
+  const focus = document.activeElement?.id === "nouvelle-tache";
+  page.innerHTML = `
+    <div class="retour-barre barre-double">
+      <button class="retour" id="retour-liste"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Listes</button>
+      <button class="lien-action" id="menu-liste">Modifier</button>
+    </div>
+    <header class="page-tete">
+      <h2><span class="page-icone">${esc(l.emoji || "📝")}</span>${esc(l.titre)}</h2>
+      <p class="sous">${l.privee ? "🔒 Privée · toi seul y as accès" : `👥 Partagée avec l'équipe${estAMoi(l) ? "" : ` · créée par ${esc(listesEtat.prenoms.get(String(l.proprietaire).toLowerCase()) ?? "?")}`}`}${ts.length ? ` · ${faites}/${ts.length} faites` : ""}</p>
+    </header>
+    <form class="ajout-tache" id="form-tache" autocomplete="off">
+      <input id="nouvelle-tache" placeholder="Ajouter une tâche…" maxlength="300" enterkeyhint="done">
+      <button type="button" class="bouton-rond${dateNouvelle.echeance ? " actif" : ""}" id="choisir-date" aria-label="Date">
+        <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </button>
+      <button type="submit" class="bouton-rond plein" aria-label="Ajouter"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+    </form>
+    <div class="choix-date" id="choix-date" ${dateNouvelle.ouvert ? "" : "hidden"}>
+      <div class="puces petites">
+        <button type="button" class="puce" data-j="0">Aujourd'hui</button>
+        <button type="button" class="puce" data-j="1">Demain</button>
+        <button type="button" class="puce" data-j="lundi">Lundi</button>
+        <button type="button" class="puce" data-j="aucune">Sans date</button>
+      </div>
+      <div class="rangee dates-precises">
+        <label>Jour<input type="date" id="date-precise" value="${dateNouvelle.echeance ?? ""}"></label>
+        <label>Heure <span>facultatif</span><input type="time" id="heure-precise" value="${dateNouvelle.heure ?? ""}"></label>
+      </div>
+    </div>
+    ${dateNouvelle.echeance ? `<p class="date-choisie">📅 ${libelleDate({ echeance: dateNouvelle.echeance, heure: dateNouvelle.heure, fait: false })}</p>` : ""}
+    <div class="groupe taches" id="taches">${visibles.length ? visibles.map((t) => ligneTache(t)).join("") : `<p class="vide-taches">${ts.length ? "Tout est fait ✅" : "Ajoute ta première tâche juste au-dessus."}</p>`}</div>
+    ${terminees.length ? `<button class="voir-terminees" id="voir-terminees">${listesEtat.voirTerminees ? "Masquer" : "Voir"} les terminées (${terminees.length})</button>
+      ${listesEtat.voirTerminees ? `<div class="groupe taches terminees">${terminees.slice().reverse().map((t) => ligneTache(t)).join("")}</div>` : ""}` : ""}`;
+  $("#retour-liste").onclick = () => fermerListe();
+  $("#menu-liste").onclick = () => menuListe(l);
+  brancherTaches(page);
+  const champ = $("#nouvelle-tache");
+  champ.value = saisie;
+  if (focus) champ.focus();
+  $("#choisir-date").onclick = () => {
+    dateNouvelle.ouvert = !dateNouvelle.ouvert;
+    $("#choix-date").hidden = !dateNouvelle.ouvert;
+  };
+  for (const b of $$("#choix-date [data-j]")) {
+    b.onclick = () => {
+      const j = aujourdhuiParis();
+      const v = b.dataset.j;
+      if (v === "aucune") dateNouvelle = { echeance: null, heure: null, ouvert: false };
+      else if (v === "lundi") {
+        const jourSem = new Date(j + "T12:00:00Z").getUTCDay();
+        dateNouvelle = { ...dateNouvelle, echeance: decalerJour(j, ((8 - jourSem) % 7) || 7), ouvert: false };
+      } else dateNouvelle = { ...dateNouvelle, echeance: decalerJour(j, Number(v)), ouvert: false };
+      dessinerListe();
+      $("#nouvelle-tache").focus();
+    };
+  }
+  $("#date-precise").onchange = (e) => {
+    dateNouvelle = { ...dateNouvelle, echeance: e.target.value || null };
+    dessinerListe();
+  };
+  $("#heure-precise").onchange = (e) => {
+    dateNouvelle = { ...dateNouvelle, heure: e.target.value || null, echeance: dateNouvelle.echeance ?? (e.target.value ? aujourdhuiParis() : null) };
+    dessinerListe();
+  };
+  $("#form-tache").onsubmit = async (e) => {
+    e.preventDefault();
+    const texte = champ.value.trim();
+    if (!texte) return;
+    champ.value = "";
+    const ligne = { liste_id: l.id, texte, echeance: dateNouvelle.echeance, heure: dateNouvelle.echeance ? dateNouvelle.heure : null };
+    dateNouvelle = { echeance: null, heure: null, ouvert: false };
+    const { data, error } = await sb.from("app_taches").insert(ligne).select().single();
+    if (error) return toast(error.message, true);
+    if (!listesEtat.taches.some((t) => t.id === data.id)) listesEtat.taches.push(data);
+    dessinerListe();
+    dessinerListes();
+    $("#nouvelle-tache").focus();
+  };
+  const vt = $("#voir-terminees");
+  if (vt) vt.onclick = () => {
+    listesEtat.voirTerminees = !listesEtat.voirTerminees;
+    dessinerListe();
+  };
+  if (premiere && !ts.length) champ.focus();
+}
+
+// ---------- Modifier une tâche ----------
+function modifierTache(id) {
+  const t = listesEtat.taches.find((x) => x.id === id);
+  if (!t) return;
+  etat.feuille = { type: "tache", id };
+  const c = ouvrirFeuille(`
+    <h2>Modifier la tâche</h2>
+    <textarea id="t-texte" rows="3" maxlength="300">${esc(t.texte)}</textarea>
+    <div class="puces petites" id="t-raccourcis">
+      <button class="puce" data-j="0">Aujourd'hui</button>
+      <button class="puce" data-j="1">Demain</button>
+      <button class="puce" data-j="aucune">Sans date</button>
+    </div>
+    <div class="rangee dates-precises">
+      <label>Jour<input type="date" id="t-date" value="${t.echeance ?? ""}"></label>
+      <label>Heure <span>facultatif</span><input type="time" id="t-heure" value="${t.heure?.slice(0, 5) ?? ""}"></label>
+    </div>
+    <p class="aide">${t.heure ? "Notif à l'heure choisie ce jour-là." : "Sans heure : rappel à 9 h 30, 12 h 30, 15 h 30 et 18 h 30 tant que ce n'est pas fait (dès le jour choisi s'il y a une date)."}</p>
+    <div class="actions">
+      <button class="bouton plein-large" id="t-ok">Enregistrer</button>
+      <button class="bouton danger plein-large" id="t-suppr">Supprimer la tâche</button>
+    </div>`);
+  for (const b of $$("#t-raccourcis .puce", c)) {
+    b.onclick = () => {
+      const v = b.dataset.j;
+      $("#t-date", c).value = v === "aucune" ? "" : decalerJour(aujourdhuiParis(), Number(v));
+      if (v === "aucune") $("#t-heure", c).value = "";
+    };
+  }
+  $("#t-ok", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    const texte = $("#t-texte", c).value.trim();
+    if (!texte) return toast("La tâche est vide.", true);
+    const echeance = $("#t-date", c).value || null;
+    const heure = echeance ? $("#t-heure", c).value || null : null;
+    const maj = { texte, echeance, heure, ...(heure !== t.heure?.slice(0, 5) || echeance !== t.echeance ? { rappel_heure_envoye: null } : {}) };
+    const { error } = await sb.from("app_taches").update(maj).eq("id", id);
+    if (error) return toast(error.message, true);
+    Object.assign(t, maj);
+    fermerFeuille();
+    dessinerListes();
+    if (listesEtat.ouverte) dessinerListe();
+  });
+  $("#t-suppr", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    const { error } = await sb.from("app_taches").delete().eq("id", id);
+    if (error) return toast(error.message, true);
+    listesEtat.taches = listesEtat.taches.filter((x) => x.id !== id);
+    fermerFeuille();
+    dessinerListes();
+    if (listesEtat.ouverte) dessinerListe();
+  });
+}
+
+// ---------- Créer / modifier une liste ----------
+function formulaireListe(l) {
+  const moi = !l || estAMoi(l);
+  return `
+    <input id="l-titre" placeholder="Nom de la liste (ex : Tournage de jeudi)" maxlength="80" value="${esc(l?.titre ?? "")}">
+    <div class="champ-label">Icône</div>
+    <div class="emojis" id="l-emojis">${EMOJIS_LISTE.map((e) => `<button type="button" class="${(l?.emoji || "📝") === e ? "actif" : ""}">${e}</button>`).join("")}</div>
+    <div class="champ-label">Qui y a accès ?</div>
+    ${moi ? `<div class="choix-acces" id="l-acces">
+      <button type="button" data-privee="0" class="${l?.privee ? "" : "actif"}"><span>👥</span><b>Partagée</b><small>Toute l'équipe la voit, peut ajouter et cocher</small></button>
+      <button type="button" data-privee="1" class="${l?.privee ? "actif" : ""}"><span>🔒</span><b>Privée</b><small>Toi seul y as accès</small></button>
+    </div>` : `<p class="aide">👥 Partagée · seul ${esc(listesEtat.prenoms.get(String(l.proprietaire).toLowerCase()) ?? "son créateur")} peut changer qui y a accès.</p>`}`;
+}
+function lireFormulaire(c) {
+  return {
+    titre: $("#l-titre", c).value.trim(),
+    emoji: $("#l-emojis .actif", c)?.textContent ?? "📝",
+    privee: $("#l-acces .actif", c) ? $("#l-acces .actif", c).dataset.privee === "1" : undefined,
+  };
+}
+function brancherFormulaire(c) {
+  for (const b of $$("#l-emojis button", c)) b.onclick = () => $$("#l-emojis button", c).forEach((x) => x.classList.toggle("actif", x === b));
+  for (const b of $$("#l-acces button", c)) b.onclick = () => $$("#l-acces button", c).forEach((x) => x.classList.toggle("actif", x === b));
+}
+
+function nouvelleListe() {
+  etat.feuille = { type: "liste" };
+  const c = ouvrirFeuille(`<h2>Nouvelle liste</h2>${formulaireListe(null)}
+    <div class="actions"><button class="bouton plein-large" id="l-creer">Créer la liste</button></div>`);
+  brancherFormulaire(c);
+  setTimeout(() => $("#l-titre", c).focus(), 250);
+  $("#l-creer", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    const f = lireFormulaire(c);
+    if (!f.titre) return toast("Donne un nom à la liste.", true);
+    const { data, error } = await sb.from("app_listes").insert({ titre: f.titre, emoji: f.emoji, privee: !!f.privee }).select().single();
+    if (error) return toast(error.message, true);
+    if (!listesEtat.listes.some((x) => x.id === data.id)) listesEtat.listes.push(data);
+    fermerFeuille();
+    dessinerListes();
+    ouvrirListe(data.id);
+  });
+}
+
+function menuListe(l) {
+  etat.feuille = { type: "liste", id: l.id };
+  const c = ouvrirFeuille(`<h2>Modifier la liste</h2>${formulaireListe(l)}
+    <div class="actions">
+      <button class="bouton plein-large" id="l-ok">Enregistrer</button>
+      ${estAMoi(l) ? `<button class="bouton danger plein-large" id="l-suppr">Supprimer la liste</button>` : ""}
+    </div>`);
+  brancherFormulaire(c);
+  $("#l-ok", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    const f = lireFormulaire(c);
+    if (!f.titre) return toast("Donne un nom à la liste.", true);
+    const maj = { titre: f.titre, emoji: f.emoji, ...(f.privee === undefined ? {} : { privee: f.privee }) };
+    const { error } = await sb.from("app_listes").update(maj).eq("id", l.id);
+    if (error) return toast(error.message, true);
+    Object.assign(l, maj);
+    fermerFeuille();
+    dessinerListe();
+    dessinerListes();
+  });
+  const suppr = $("#l-suppr", c);
+  if (suppr) {
+    let confirme = false;
+    suppr.onclick = (e) => {
+      if (!confirme) {
+        confirme = true;
+        const n = tachesDe(l.id).length;
+        suppr.textContent = `Confirmer : supprimer${n ? ` avec ses ${n} tâche${n > 1 ? "s" : ""}` : ""}`;
+        suppr.classList.add("confirmer");
+        return;
+      }
+      occupe(e.currentTarget, async () => {
+        const { error } = await sb.from("app_listes").delete().eq("id", l.id);
+        if (error) return toast(error.message, true);
+        listesEtat.listes = listesEtat.listes.filter((x) => x.id !== l.id);
+        listesEtat.taches = listesEtat.taches.filter((x) => x.liste_id !== l.id);
+        fermerFeuille();
+        fermerListe();
+        toast("Liste supprimée");
+      });
+    };
+  }
+}
+$("#nouvelle-liste").onclick = nouvelleListe;
