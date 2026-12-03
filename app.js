@@ -529,6 +529,7 @@ async function ouvrirAvis(id) {
         <button class="bouton discret" id="reformuler">✍️ Reformuler</button>
       </div>
       <div class="rangee">
+        <button class="bouton discret" id="deja-repondu">✓ Déjà répondu sur Google</button>
         <button class="bouton discret" id="ignorer">Ne pas répondre</button>
         ${a.reply_url ? `<a class="bouton discret" href="${esc(a.reply_url)}" target="_blank" rel="noopener">Ouvrir sur Google</a>` : ""}
       </div>
@@ -582,8 +583,18 @@ async function ouvrirAvis(id) {
       toast(x.message, true);
     }
   });
+  $("#deja-repondu", c).onclick = (e) => occupe(e.currentTarget, async () => {
+    etat.feuille.parMoi = true;
+    const { error } = await sb.rpc("avis_marquer_repondu", { p_review_id: id });
+    if (error) {
+      etat.feuille.parMoi = false;
+      return toast(error.message, true);
+    }
+    fermerFeuille();
+    toast("Noté ✅ La réponse Google apparaîtra dans l'historique.");
+  });
   $("#ignorer", c).onclick = (e) => occupe(e.currentTarget, async () => {
-    if (!confirm("On ne répond pas à cet avis ?")) return;
+    if (!confirm("On ne répond pas du tout à cet avis ?")) return;
     etat.feuille.parMoi = true;
     try {
       await avisApi("ignorer", { review_id: id });
@@ -655,7 +666,7 @@ async function chargerHistorique(reset) {
   }
   zone.innerHTML = histoItems.map((h) => {
     const rep = h.genre === "auto" ? h.reponse : (h.reponse_publiee ?? (h.status === "done" ? h.draft : null));
-    const qui = h.genre === "auto" ? "Réponse auto" : h.status === "skipped" ? `Pas de réponse${h.traite_par ? ` · ${h.traite_par}` : ""}` : `Répondu${h.traite_par ? ` par ${h.traite_par}` : ""}`;
+    const qui = h.genre === "auto" ? "Réponse auto" : h.status === "skipped" ? `Ignoré${h.traite_par ? ` par ${h.traite_par}` : ""}` : `Répondu${h.traite_par && h.traite_par !== "Google" ? ` par ${h.traite_par}` : " sur Google"}`;
     return `<div class="carte${h.reply_url ? " cliquable" : ""}"${h.reply_url ? ` data-lien="${esc(h.reply_url)}"` : ""}>
       <div class="avis-tete"><span class="resto">${esc(h.restaurant)}</span><span class="etoiles">${etoiles(h.stars)}</span></div>
       <div class="meta">${esc(h.author ?? "")} · avis du ${dateCourte(h.created)}</div>
